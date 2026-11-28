@@ -165,8 +165,14 @@ jobs:
           set -euo pipefail
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --verbose --print-certs build-output/nova-os.apk
-          CERT=$("$BT/apksigner" verify --print-certs build-output/nova-os.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr 'A-F' 'a-f')
+          CERTS=$("$BT/apksigner" verify --print-certs build-output/nova-os.apk 2>&1)
+          printf '%s\n' "$CERTS" | grep -i 'certificate SHA-256' || true
+          CERT=$(printf '%s\n' "$CERTS" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'A-F' 'a-f' | tr -d '\r')
           echo "Certificate SHA-256: $CERT"
+          if [ -z "$CERT" ]; then
+            echo "::error::Could not read the signing certificate from apksigner output."
+            exit 1
+          fi
           if [ -n "${EXPECTED_CERT:-}" ] && [ "$CERT" != "$EXPECTED_CERT" ]; then
             echo "::error::APK is signed with an unexpected certificate ($CERT), so it cannot upgrade an installed build."
             exit 1
