@@ -10,8 +10,14 @@ import React, {
 import type { Session } from '@supabase/supabase-js';
 
 import * as cloudApi from '@/lib/cloud/api';
-import { getSupabase } from '@/lib/cloud/client';
-import { isCloudConfigured, missingCloudVariables } from '@/lib/cloud/config';
+import { getSupabase, resetSupabaseClient } from '@/lib/cloud/client';
+import {
+  clearCloudConnection,
+  hasCloudConfig,
+  loadStoredCloudConnection,
+  saveCloudConnection,
+  validateCloudConnection,
+} from '@/lib/cloud/config';
 import type {
   AutonomyMode,
   CloudAuditRun,
@@ -77,7 +83,10 @@ type BusyKey =
 
 interface CloudContextValue {
   configured: boolean;
-  missingVariables: string[];
+  /** Saves a project URL and publishable key, then rebuilds the client. */
+  configure: (url: string, key: string) => Promise<CloudResult>;
+  /** Forgets the saved project and signs out. */
+  disconnect: () => Promise<void>;
   session: Session | null;
   status: CloudStatus;
   health: CloudHealth | null;
@@ -207,14 +216,29 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
   const [lastMessage, setLastMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyKey>(null);
 
-  const missingVariables = useMemo(
-    () => (isCloudConfigured ? [] : missingCloudVariables()),
-    [],
-  );
+  const [configReady, setConfigReady] = useState(false);
+  const [configVersion, setConfigVersion] = useState(0);
 
   useEffect(() => {
+    let alive = true;
+
+    void loadStoredCloudConnection().finally(() => {
+      if (alive) setConfigReady(true);
+    });
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!configReady) return;
+
     const client = getSupabase();
-    if (!client) return;
+    if (!client) {
+      setSession(null);
+      return;
+    }
 
     let alive = true;
 
@@ -230,7 +254,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       alive = false;
       subscription.subscription.unsubscribe();
     };
-  }, []);
+  }, [configReady, configVersion]);
 
   const refresh = useCallback(async () => {
     const client = getSupabase();
@@ -436,6 +460,33 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     setLastError(null);
     setLastMessage(null);
   }, []);
+
+  const configure = useCallback(async (url: string, key: string): Promise<CloudResult> => {
+    const error = validateCloudConnection(url, key);
+    if (error) return { ok: false, error };
+
+    try {
+      await saveCloudConnection(url, key);
+      resetSupabaseClient();
+      setSession(null);
+      setHealth(null);
+      setLastError(null);
+      setLastMessage('Cloud project connected.');
+      setConfigVersion((value) => value + 1);
+      return { ok: true };
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'Could not save the connection.';
+      setLastError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  const disconnect = useCallback(async () => {
+    await signOut();
+    await clearCloudConnection();
+    resetSupabaseClient();
+    setConfigVersion((value) => value + 1);
+  }, [signOut]);
 
   const runWorker = useCallback(async (): Promise<CloudResult> => {
     const client = getSupabase();
@@ -1284,20 +1335,23 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     }
   }, [readyLeads.length, readyLoading]);
 
-  const status: CloudStatus = !isCloudConfigured
-    ? 'unconfigured'
-    : !session
-      ? 'signed_out'
-      : health?.ok
-        ? 'online'
-        : lastError
-          ? 'error'
-          : 'connecting';
+  const status: CloudStatus = !configReady
+    ? 'connecting'
+    : !hasCloudConfig()
+      ? 'unconfigured'
+      : !session
+        ? 'signed_out'
+        : health?.ok
+          ? 'online'
+          : lastError
+            ? 'error'
+            : 'connecting';
 
   const value = useMemo<CloudContextValue>(
     () => ({
-      configured: isCloudConfigured,
-      missingVariables,
+      configured: configReady && hasCloudConfig(),
+      configure,
+      disconnect,
       session,
       status,
       health,
@@ -1366,7 +1420,9 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       clearNotice,
     }),
     [
-      missingVariables,
+      configReady,
+      configure,
+      disconnect,
       session,
       status,
       health,

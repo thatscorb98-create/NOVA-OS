@@ -68,6 +68,7 @@ export default function RootLayout() {
               <Stack.Screen name="mission/[id]" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="memory" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="cloud" options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="cloud-setup" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="company" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="outreach" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="quotes" options={{ animation: 'slide_from_right' }} />

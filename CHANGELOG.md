@@ -2,6 +2,24 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.6.4] — 2026-11-28
+
+Tenth Android release (`versionCode` 10).
+
+### Added
+
+- **Supabase setup inside the app.** Cloud now opens a four-step guide that explains the project,
+the one-time GitHub deploy workflow, the two public values to copy and the owner account. The
+Project URL and Publishable key are entered on the phone and stored on the device, so no `.env`
+file or rebuild is needed.
+- **Connection test.** "Save and test connection" checks the URL and key against the project before
+saving, with plain-language errors for a rejected key, a wrong host or no connection.
+
+### Fixed
+
+- **Keyboard covers the input.** The chat composer and every form now rise with the Android
+keyboard instead of staying underneath it.
+
 ## [0.6.3] — 2026-11-28
 
 Ninth Android release (`versionCode` 9).

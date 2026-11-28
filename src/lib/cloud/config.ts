@@ -1,30 +1,127 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 /**
- * Public cloud configuration.
+ * Public Supabase connection.
  *
- * These two values ship inside the app bundle and are safe to expose: the anon
- * key can only reach rows that row level security allows for the signed-in
- * owner. A service-role key, Stripe secret or NVIDIA key must never appear here.
- *
- * Expo inlines `process.env.EXPO_PUBLIC_*` at build time, so they are read
- * statically rather than through a dynamic lookup.
+ * A build can ship defaults from EXPO_PUBLIC_SUPABASE_URL and
+ * EXPO_PUBLIC_SUPABASE_ANON_KEY, and the owner can connect a project from the
+ * setup screen without rebuilding. Both values are public by design: row level
+ * security decides what the signed-in owner can read or write. A service-role
+ * key, Stripe secret or model key must never be stored here.
  */
 
-const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-const rawAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+export interface CloudConnection {
+  url: string;
+  key: string;
+}
 
-export const cloudConfig = {
-  url: rawUrl.trim().replace(/\/+$/, ''),
-  anonKey: rawAnonKey.trim(),
+const STORAGE_KEY = 'nova.cloud.connection.v1';
+
+const buildTime: CloudConnection = {
+  url: (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
+  key: (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '').trim(),
 };
 
-/** True only when both values look usable. No network call is made here. */
-export const isCloudConfigured =
-  /^https?:\/\/[^\s]+$/.test(cloudConfig.url) && cloudConfig.anonKey.length > 20;
+let active: CloudConnection = { ...buildTime };
+let loaded = false;
 
-/** Which variable is missing, for the setup card on the Cloud screen. */
-export function missingCloudVariables(): string[] {
-  const missing: string[] = [];
-  if (!/^https?:\/\/[^\s]+$/.test(cloudConfig.url)) missing.push('EXPO_PUBLIC_SUPABASE_URL');
-  if (cloudConfig.anonKey.length <= 20) missing.push('EXPO_PUBLIC_SUPABASE_ANON_KEY');
-  return missing;
+function clean(url: string, key: string): CloudConnection {
+  return { url: url.trim().replace(/\/+$/, ''), key: key.trim() };
+}
+
+export function getCloudConfig(): CloudConnection {
+  return { ...active };
+}
+
+/** True only when both values look usable. No network call is made here. */
+export function hasCloudConfig(): boolean {
+  return validateCloudConnection(active.url, active.key) === null;
+}
+
+/** The reason the values cannot be used, or null when they can. */
+export function validateCloudConnection(url: string, key: string): string | null {
+  const value = clean(url, key);
+
+  if (!/^https:\/\/[^\s/]+$/i.test(value.url)) {
+    return 'The Project URL should look like https://your-project-ref.supabase.co';
+  }
+  if (value.key.length < 20) {
+    return 'That key looks too short. Copy the whole Publishable key.';
+  }
+  if (!/^sb_publishable_/i.test(value.key) && !/^eyJ/.test(value.key)) {
+    return 'Paste the Publishable key from Supabase. It starts with sb_publishable_.';
+  }
+
+  return null;
+}
+
+/**
+ * Loads the values saved by the setup screen once. Build-time values are the
+ * fallback, so an APK built with repository variables still works untouched.
+ */
+export async function loadStoredCloudConnection(): Promise<void> {
+  if (loaded) return;
+  loaded = true;
+
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+
+    const parsed = JSON.parse(raw) as { url?: unknown; key?: unknown };
+    if (typeof parsed.url !== 'string' || typeof parsed.key !== 'string') return;
+    if (validateCloudConnection(parsed.url, parsed.key) !== null) return;
+
+    active = clean(parsed.url, parsed.key);
+  } catch {
+    // A malformed entry falls back to the build-time values.
+  }
+}
+
+export async function saveCloudConnection(url: string, key: string): Promise<void> {
+  const error = validateCloudConnection(url, key);
+  if (error) throw new Error(error);
+
+  active = clean(url, key);
+  loaded = true;
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(active));
+}
+
+export async function clearCloudConnection(): Promise<void> {
+  active = { ...buildTime };
+  loaded = true;
+  await AsyncStorage.removeItem(STORAGE_KEY);
+}
+
+/**
+ * Reads the project root with the public key. A wrong key returns 401/403 and a
+ * wrong host fails to resolve, so this proves both values before they are saved.
+ */
+export async function testCloudConnection(url: string, key: string): Promise<string | null> {
+  const error = validateCloudConnection(url, key);
+  if (error) return error;
+
+  const value = clean(url, key);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const response = await fetch(`${value.url}/rest/v1/`, {
+      method: 'GET',
+      headers: { apikey: value.key, accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      return 'Supabase rejected that key. Copy the Publishable key again and retry.';
+    }
+    if (!response.ok) {
+      return `The project answered HTTP ${response.status}. Check the Project URL.`;
+    }
+
+    return null;
+  } catch {
+    return 'Could not reach that project. Check the URL and your connection, then retry.';
+  } finally {
+    clearTimeout(timer);
+  }
 }

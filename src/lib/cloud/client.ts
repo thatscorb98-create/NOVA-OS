@@ -3,7 +3,7 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-import { cloudConfig, isCloudConfigured } from '@/lib/cloud/config';
+import { getCloudConfig, hasCloudConfig } from '@/lib/cloud/config';
 
 /**
  * The Supabase client for the app.
@@ -16,11 +16,18 @@ import { cloudConfig, isCloudConfigured } from '@/lib/cloud/config';
 
 let cached: SupabaseClient | null = null;
 
+/** Drops the cached client after the connection values change. */
+export function resetSupabaseClient(): void {
+  cached = null;
+}
+
 export function getSupabase(): SupabaseClient | null {
-  if (!isCloudConfigured) return null;
+  if (!hasCloudConfig()) return null;
   if (cached) return cached;
 
-  cached = createClient(cloudConfig.url, cloudConfig.anonKey, {
+  const config = getCloudConfig();
+
+  cached = createClient(config.url, config.key, {
     auth: {
       storage: AsyncStorage,
       autoRefreshToken: true,

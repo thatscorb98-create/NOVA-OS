@@ -151,7 +151,7 @@ export default function CloudScreen() {
           </View>
           <AppText variant="caption" style={{ marginTop: spacing.sm }}>
             {cloud.status === 'unconfigured'
-              ? 'No cloud project is connected. The app keeps working entirely on this phone; add the two public Supabase values to enable the queue and the worker.'
+              ? 'No cloud project is connected. The app keeps working entirely on this phone; connect a Supabase project to enable the queue and the worker.'
               : cloud.status === 'signed_out'
                 ? 'The project is configured. Sign in to reach the persistent queue, company memory and the worker that runs when this phone is closed.'
                 : cloud.status === 'online'
@@ -205,41 +205,35 @@ export default function CloudScreen() {
           <SectionHeader label="Connect a project" />
           <Panel style={{ gap: spacing.md }}>
             <AppText variant="caption">
-              Create a Supabase project, run the two migrations in this repository, then copy
-              `.env.example` to `.env` and fill in the public values. Restart the dev server so Expo
-              picks them up.
+              Three steps, all on this phone. No terminal, no files to edit, and the key you paste
+              is public by design.
             </AppText>
 
-            <View style={{ gap: spacing.sm }}>
-              {cloud.missingVariables.map((name) => (
-                <View
-                  key={name}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: spacing.sm,
-                    padding: spacing.md,
-                    borderRadius: radius.md,
-                    borderWidth: 1,
-                    borderColor: `${colors.amber}44`,
-                    backgroundColor: `${colors.amber}10`,
-                  }}
-                >
-                  <Ionicons name="key-outline" size={14} color={colors.amber} />
-                  <AppText variant="bodyStrong" style={{ fontSize: 12.5, flex: 1 }}>
-                    {name}
-                  </AppText>
-                  <AppText variant="micro" style={{ color: colors.amber }}>
-                    MISSING
-                  </AppText>
-                </View>
-              ))}
-            </View>
+            <SetupStep
+              index="1"
+              title="Create the project"
+              body="At supabase.com. If the dashboard already shows a project with its URL, this one is done."
+            />
+            <SetupStep
+              index="2"
+              title="Deploy the backend"
+              body="Run the one-time GitHub workflow that creates NOVA's tables, queue and server functions."
+            />
+            <SetupStep
+              index="3"
+              title="Paste two values"
+              body="Project URL and Publishable key from the Supabase Connect panel, then create your owner account."
+            />
 
-            <AppText variant="caption">
-              The anon key is public and safe in the bundle: row level security limits every row to
-              the signed-in owner. A service-role key must never be placed in the app — the worker
-              and scheduler read it from Supabase function secrets only.
+            <NeonButton
+              label="Open setup guide"
+              icon="arrow-forward-outline"
+              onPress={() => router.push('/cloud-setup')}
+            />
+
+            <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+              THE PUBLISHABLE KEY IS SAFE IN THE APP. ROW LEVEL SECURITY LIMITS EVERY ROW TO THE
+              SIGNED-IN OWNER; A SERVICE-ROLE KEY IS NEVER PLACED HERE.
             </AppText>
           </Panel>
         </FadeInView>
@@ -284,6 +278,12 @@ export default function CloudScreen() {
               onPress={() => void cloud.signUp(email, password)}
               loading={cloud.busy === 'signup'}
               disabled={!email.trim() || password.length < 6}
+            />
+            <NeonButton
+              label="Connection settings"
+              icon="settings-outline"
+              variant="ghost"
+              onPress={() => router.push('/cloud-setup')}
             />
 
             <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
@@ -715,6 +715,35 @@ export default function CloudScreen() {
         NOVA OS · CLOUD FOUNDATION · PHASE ONE
       </AppText>
     </Screen>
+  );
+}
+
+function SetupStep({ index, title, body }: { index: string; title: string; body: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' }}>
+      <View
+        style={{
+          width: 24,
+          height: 24,
+          borderRadius: 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1,
+          borderColor: `${colors.violet}66`,
+          backgroundColor: `${colors.violet}18`,
+        }}
+      >
+        <AppText variant="micro" style={{ color: colors.violetBright, fontSize: 11 }}>
+          {index}
+        </AppText>
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <AppText variant="bodyStrong" style={{ fontSize: 13.5 }}>
+          {title}
+        </AppText>
+        <AppText variant="caption">{body}</AppText>
+      </View>
+    </View>
   );
 }
 

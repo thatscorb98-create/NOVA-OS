@@ -4,9 +4,11 @@ Started 2026-11-28. This page records what the dry-run audit actually checks,
 what was executed locally, and what could not be run because no Supabase,
 search, email or Stripe credentials exist in this environment.
 
-**Status: dry-run audit built and locally verified. A controlled live run is
-blocked by missing configuration, so Phase 9 is not complete and nothing has
-been sent, charged or deployed.**
+**Status: dry-run audit built and locally verified. A Supabase project now
+exists and the app has an in-app, no-command setup path, but its schema and
+functions are not deployed yet and search, email and Stripe keys are still
+missing. Phase 9 is not complete and nothing has been sent, charged or
+deployed.**
 
 Live email, discovery, automatic production and payments remain off by default.
 The audit never turns them on.
@@ -151,7 +153,7 @@ available here.
 
 | Missing | What it blocks |
 | --- | --- |
-| Supabase project (`SUPABASE_URL`, anon key, service role) | No migration or edge function has run in a live project; the audit handler was type-checked, not executed against Supabase |
+| Supabase project deployed (`SUPABASE_PROJECT_REF`, database password, access token, publishable key) | A project exists, but no migration or edge function has run in it; the audit handler was type-checked, not executed against Supabase. Deploy with the **Deploy Supabase backend** workflow, then connect from **Cloud → Open setup guide**. |
 | `SEARCH_PROVIDER` + provider key | Real discovery and research |
 | `AGENTMAIL_API_KEY` + verified inbox | Any controlled test send or delivery email |
 | `STRIPE_SECRET_KEY` | Stripe test checkout |
@@ -185,7 +187,9 @@ deno test supabase/tests/phase9_audit_test.ts supabase/tests/phase9_policy_test.
 deno run --allow-net=example.com supabase/tests/production_templates_test.ts
 ```
 
-From a configured project, apply the migration and deploy the worker, then use
-**Cloud → Audit & dry-run → Run dry-run audit**. The expected first result is
-`blocked` while provider keys are absent, with every locally-checkable security
+On a phone, **Cloud → Open setup guide** walks through the project, the one-time
+GitHub deploy workflow, the Project URL and Publishable key, and the owner
+account. From a configured project, use **Cloud → Audit & dry-run → Run dry-run
+audit**. The expected first result is `blocked` while provider keys are absent,
+with every locally-checkable security
 and integrity check passing.

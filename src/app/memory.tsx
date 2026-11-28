@@ -386,7 +386,7 @@ export default function MemoryScreen() {
       <Modal visible={Boolean(draft)} transparent animationType="fade" onRequestClose={closeDraft}>
         <KeyboardAvoidingView
           style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2, 4, 10, 0.78)' }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
         >
           <Pressable style={{ flex: 1 }} onPress={closeDraft} accessibilityLabel="Close editor" />
 

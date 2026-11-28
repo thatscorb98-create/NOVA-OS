@@ -248,7 +248,7 @@ export default function AgentScreen() {
         {tab === 'chat' ? (
           <KeyboardAvoidingView
             style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
           >
             <View
               style={{

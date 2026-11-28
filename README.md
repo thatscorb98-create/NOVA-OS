@@ -7,7 +7,7 @@ NOVA is the central intelligence. Around it sit six specialists: **ATLAS** (rese
 > **Current status: Phase Nine — audit and dry-run.**
 > Give NOVA a goal and it plans the work, delegates each task to a specialist, reviews what comes back, retries failures and writes a final report. Runs are gated by approvals and hard budgets, and memory from previous missions is recalled into every prompt. Nothing is scripted: with no API key the app says the core is offline instead of inventing an answer.
 >
-> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit now checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. No Supabase project is configured for this repository, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered. No Stripe key is configured, so no Checkout Session has ever been created by this build.
+> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit now checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. A Supabase project has been created, but its schema and functions have not been deployed, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered. No Stripe key is configured, so no Checkout Session has ever been created by this build.
 
 ---
 
@@ -168,7 +168,7 @@ npx eas-cli@latest build --platform android --profile preview
 | --- | --- |
 | App name | NOVA OS |
 | Package | `com.novaos.app` |
-| Version / code | `0.6.3` / `9` (`versionCode` in `app.json`) |
+| Version / code | `0.6.4` / `10` (`versionCode` in `app.json`) |
 | Permissions | `INTERNET`, `VIBRATE` — nothing else is requested |
 | Icon | 512×512 (above every Android density bucket), plus adaptive foreground and monochrome layers on `#04050A` |
 | Splash | Generated mark on `#04050A`, 220 px wide, dark mode identical |
@@ -241,7 +241,22 @@ The app still works entirely on the phone with no account. Connecting a Supabase
 - `supabase/functions/scheduler` — cron entry point that enqueues the recovery sweep and drains the queue.
 - `src/app/cloud.tsx` — the control surface: sign in, health, queue, worker controls, company mode.
 
-Setup steps, what is enforced, and known limits are in [`docs/phase-1-cloud-foundation.md`](docs/phase-1-cloud-foundation.md).
+### Connect Supabase from the app
+
+The APK does not need a `.env` file for cloud. Open **Cloud → Open setup guide**:
+
+1. Create or pick a project at supabase.com.
+2. Run **Actions → Deploy Supabase backend** in GitHub. The workflow needs three repository
+   secrets (`SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`) and applies
+   every migration and deploys the functions.
+3. Paste the **Project URL** and **Publishable key** from the Supabase Connect panel into the app.
+   The guide tests them before saving; they stay on the device.
+4. Create the owner account on the Cloud screen.
+
+A build can still ship defaults from `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+(GitHub Actions variables `SUPABASE_URL` / `SUPABASE_ANON_KEY`), but the in-app connection overrides
+them. Setup steps, what is enforced, and known limits are in
+[`docs/phase-1-cloud-foundation.md`](docs/phase-1-cloud-foundation.md).
 
 Later cloud phases, each with its own evidence and limits:
 
