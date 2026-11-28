@@ -3,7 +3,8 @@ name: Sync verified branch change
 # Temporary one-time workflow: repairs one transcribed character, applies the
 # hash-checked patch, commits it, and is removed by a follow-up commit.
 on:
-  workflow_dispatch:
+  push:
+    branches: [nova/cloud-foundation]
 
 permissions:
   contents: write
@@ -19,6 +20,7 @@ jobs:
           ref: nova/cloud-foundation
 
       - name: Apply and push
+        if: hashFiles('sync-change.patch.gz.b64') != ''
         run: |
           set -euo pipefail
           git config user.name "NOVA Build"
