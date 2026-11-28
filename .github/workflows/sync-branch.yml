@@ -31,6 +31,6 @@ jobs:
           gunzip -c /tmp/sync.patch.gz > /tmp/sync.patch
           echo "6c30a761458a29900b982c61fab3caf44827b9c2f4fefbeee52cae4771e20428  /tmp/sync.patch" | sha256sum -c -
           git apply --index /tmp/sync.patch
-          git rm -q sync-change.patch.gz.b64
+          git rm -f -q sync-change.patch.gz.b64
           git commit -m "Connect Supabase from the app and lift inputs above the keyboard"
           git push origin HEAD:nova/cloud-foundation
