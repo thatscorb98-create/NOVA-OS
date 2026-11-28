@@ -47,6 +47,7 @@ export interface CloudSettings {
   email_enabled: boolean;
   production_enabled: boolean;
   payments_live: boolean;
+  stripe_live_mode: boolean;
   updated_at: string;
 }
 
@@ -181,6 +182,7 @@ export interface CloudEmailAccount {
   provider: string;
   from_name: string | null;
   from_email: string | null;
+  reply_to: string | null;
   inbox_id: string | null;
   verified: boolean;
   enabled: boolean;
@@ -379,6 +381,8 @@ export interface CloudReply {
   kind: string;
   intent: ReplyIntent | null;
   detail: string | null;
+  /** The provider payload, including the reply text when AgentMail supplied it. */
+  payload: Record<string, unknown> | null;
   created_at: string;
 }
 

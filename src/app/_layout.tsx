@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -52,11 +53,12 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <NovaProvider>
-        <CloudProvider>
-          <AgentRuntimeProvider>
-            <StatusBar style="light" />
-            <Stack
+      <KeyboardProvider>
+        <NovaProvider>
+          <CloudProvider>
+            <AgentRuntimeProvider>
+              <StatusBar style="light" />
+              <Stack
               screenOptions={{
                 headerShown: false,
                 contentStyle: { backgroundColor: colors.bg },
@@ -71,6 +73,8 @@ export default function RootLayout() {
               <Stack.Screen name="cloud-setup" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="company" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="outreach" options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="mail" options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="providers" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="quotes" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="pipeline" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="delivery" options={{ animation: 'slide_from_right' }} />
@@ -88,10 +92,11 @@ export default function RootLayout() {
                 name="project-new"
                 options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
               />
-            </Stack>
-          </AgentRuntimeProvider>
-        </CloudProvider>
-      </NovaProvider>
+              </Stack>
+            </AgentRuntimeProvider>
+          </CloudProvider>
+        </NovaProvider>
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }

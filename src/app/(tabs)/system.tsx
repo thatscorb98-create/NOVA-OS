@@ -235,6 +235,24 @@ export default function SystemScreen() {
               />
             </View>
           </View>
+          <View style={{ marginTop: spacing.sm, flexDirection: 'row', gap: spacing.sm }}>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                label="Mail"
+                icon="mail-outline"
+                variant="ghost"
+                onPress={() => router.push('/mail')}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                label="Providers"
+                icon="key-outline"
+                variant="ghost"
+                onPress={() => router.push('/providers')}
+              />
+            </View>
+          </View>
         </Panel>
       </FadeInView>
 

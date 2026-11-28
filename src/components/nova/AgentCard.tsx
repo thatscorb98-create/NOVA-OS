@@ -1,5 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AppText } from '@/components/ui/AppText';
@@ -13,11 +13,25 @@ interface AgentCardProps {
   activeMissions?: number;
   onPress?: () => void;
   compact?: boolean;
+  /** True while this agent is thinking, chatting or running a mission. */
+  busy?: boolean;
+  /** Short description of the work in flight, shown instead of "Working". */
+  activity?: string | null;
 }
 
-export function AgentCard({ agent, activeMissions = 0, onPress, compact }: AgentCardProps) {
-  const workload =
-    activeMissions > 0 ? { label: `${activeMissions} active`, color: agent.accent } : { label: 'Ready', color: colors.textDim };
+export function AgentCard({
+  agent,
+  activeMissions = 0,
+  onPress,
+  compact,
+  busy = false,
+  activity = null,
+}: AgentCardProps) {
+  const workload = busy
+    ? { label: activity ?? 'Working', color: agent.accent }
+    : activeMissions > 0
+      ? { label: `${activeMissions} active`, color: agent.accent }
+      : { label: 'Ready', color: colors.textDim };
 
   return (
     <Panel onPress={onPress} accent={agent.accent} style={{ padding: spacing.lg }}>
@@ -51,7 +65,10 @@ export function AgentCard({ agent, activeMissions = 0, onPress, compact }: Agent
             }}
           >
             <AppText variant="heading">{agent.name}</AppText>
-            <StatusPill label={workload.label} color={workload.color} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              {busy ? <ActivityIndicator size="small" color={agent.accent} /> : null}
+              <StatusPill label={workload.label} color={workload.color} />
+            </View>
           </View>
           <AppText variant="micro" style={{ color: agent.accent, marginTop: 3, letterSpacing: 1.3 }}>
             {agent.role.toUpperCase()}

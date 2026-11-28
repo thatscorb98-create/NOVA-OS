@@ -1,0 +1,55 @@
+name: NOVA Autopilot Tick
+
+# The phone-free heartbeat. GitHub calls the Supabase scheduler every five
+# minutes; the scheduler queues one company cycle for each active owner, drains
+# the queue and lets the worker continue after this job ends.
+#
+# Repository secrets required:
+#   SUPABASE_PROJECT_REF  the project ref, e.g. abcdefghijklmnop
+#   WORKER_SECRET         the same value used for the Supabase function secret
+#
+# Add WORKER_SECRET to GitHub before running the Supabase deploy workflow (or
+# rerun that workflow afterwards) so both sides hold the same value. The
+# workflow never prints the secret.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-autopilot
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    name: Wake the scheduler
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Call the scheduler
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PROJECT_REF:-}" ]; then
+            echo "::error::SUPABASE_PROJECT_REF is not set in repository secrets."
+            exit 1
+          fi
+          if [ -z "${WORKER_SECRET:-}" ]; then
+            echo "::error::WORKER_SECRET is not set in repository secrets. Add it, then rerun the Supabase deploy workflow so the function secret matches."
+            exit 1
+          fi
+
+          body=$(curl -fsS --max-time 90 \
+            -X POST "https://${PROJECT_REF}.supabase.co/functions/v1/scheduler" \
+            -H 'content-type: application/json' \
+            -H "x-worker-secret: ${WORKER_SECRET}" \
+            -d '{}')
+
+          printf '%s\n' "$body" | jq .

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 
@@ -17,6 +17,7 @@ import { AGENTS, getAgent } from '@/data/agents';
 import { isMissionOpen } from '@/lib/mission';
 import { formatRelative } from '@/lib/time';
 import { useAgentRuntime } from '@/store/agent-runtime';
+import { useCloud } from '@/store/cloud-store';
 import { useNova } from '@/store/nova-store';
 import { colors, spacing } from '@/theme';
 import type { ActivityEvent, IconName } from '@/types/nova';
@@ -33,11 +34,25 @@ export default function HomeScreen() {
   const router = useRouter();
   const { missions, projects, activity, memories } = useNova();
   const runtime = useAgentRuntime();
+  const cloud = useCloud();
 
   const openMissions = missions.filter(isMissionOpen);
   const delivered = missions.filter((mission) => mission.result).length;
   const activeCountFor = (agentId: string) =>
     openMissions.filter((mission) => mission.agentId === agentId).length;
+  const activeMissionFor = (agentId: string) =>
+    openMissions.find(
+      (mission) => mission.agentId === agentId && runtime.isBusy(`mission:${mission.id}`),
+    );
+  const agentBusy = (agentId: string) =>
+    runtime.isBusy(`agent:${agentId}`) || Boolean(activeMissionFor(agentId));
+  const agentActivity = (agentId: string) => {
+    const mission = activeMissionFor(agentId);
+    if (mission) {
+      return mission.title.length > 24 ? `${mission.title.slice(0, 24)}…` : mission.title;
+    }
+    return runtime.isBusy(`agent:${agentId}`) ? 'Thinking' : null;
+  };
 
   const summary =
     openMissions.length === 0
@@ -139,6 +154,46 @@ export default function HomeScreen() {
         </View>
       </FadeInView>
 
+      <FadeInView delay={90} style={{ marginTop: spacing.md }}>
+        <Panel onPress={() => router.push('/providers')} style={{ paddingVertical: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot
+              color={cloud.health?.worker?.alive ? colors.success : colors.amber}
+              size={5}
+            />
+            <AppText variant="micro" style={{ flex: 1, letterSpacing: 0.5 }}>
+              {cloud.health?.worker?.alive
+                ? `AUTOPILOT RUNNING · ${cloud.health.settings?.autonomy_mode?.toUpperCase() ?? 'ACTIVE'}`
+                : cloud.session
+                  ? 'AUTOPILOT IDLE · TAP TO CONNECT THE WORKER'
+                  : 'AUTOPILOT OFFLINE · SIGN IN TO THE CLOUD'}
+            </AppText>
+            <Ionicons name="chevron-forward" size={13} color={colors.textDim} />
+          </View>
+        </Panel>
+      </FadeInView>
+
+      <FadeInView delay={110} style={{ marginTop: spacing.lg }}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <View style={{ flex: 1 }}>
+            <NeonButton
+              label="Mail"
+              icon="mail-outline"
+              variant="ghost"
+              onPress={() => router.push('/mail')}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <NeonButton
+              label="Providers"
+              icon="key-outline"
+              variant="ghost"
+              onPress={() => router.push('/providers')}
+            />
+          </View>
+        </View>
+      </FadeInView>
+
       <FadeInView delay={140} style={{ marginTop: spacing.xxl }}>
         <SectionHeader
           label="Mission control"
@@ -200,17 +255,24 @@ export default function HomeScreen() {
           actionLabel="View all"
           onAction={() => router.push('/agents')}
         />
-        <View style={{ gap: spacing.sm }}>
-          {AGENTS.slice(0, 3).map((agent) => (
-            <AgentCard
-              key={agent.id}
-              agent={agent}
-              compact
-              activeMissions={activeCountFor(agent.id)}
-              onPress={() => router.push(`/agent/${agent.id}`)}
-            />
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.xl }}
+        >
+          {AGENTS.map((agent) => (
+            <View key={agent.id} style={{ width: 272 }}>
+              <AgentCard
+                agent={agent}
+                compact
+                activeMissions={activeCountFor(agent.id)}
+                busy={agentBusy(agent.id)}
+                activity={agentActivity(agent.id)}
+                onPress={() => router.push(`/agent/${agent.id}`)}
+              />
+            </View>
           ))}
-        </View>
+        </ScrollView>
       </FadeInView>
 
       <FadeInView delay={260} style={{ marginTop: spacing.xxl }}>

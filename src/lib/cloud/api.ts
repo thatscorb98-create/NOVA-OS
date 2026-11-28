@@ -336,7 +336,7 @@ export async function loadOutreachMessages(
 export async function loadEmailAccount(client: SupabaseClient): Promise<CloudEmailAccount | null> {
   const { data, error } = await client
     .from('email_accounts')
-    .select('provider, from_name, from_email, inbox_id, verified, enabled')
+    .select('provider, from_name, from_email, reply_to, inbox_id, verified, enabled')
     .maybeSingle();
 
   if (error) throw new Error(describeCloudError(error));
@@ -353,6 +353,113 @@ export async function approveOutreachMessage(
 ): Promise<void> {
   const { error } = await client.rpc('approve_outreach_message', { p_id: id });
   if (error) throw new Error(describeCloudError(error));
+}
+
+export interface EmailAccountPatch {
+  from_name: string;
+  from_email: string;
+  reply_to: string;
+  inbox_id: string;
+  verified: boolean;
+  enabled: boolean;
+}
+
+/**
+ * Save the AgentMail sender identity. The API key itself never comes to the
+ * phone; it is a Supabase function secret. `verified` is the owner's
+ * confirmation that AgentMail shows this inbox as ready to send.
+ */
+export async function saveEmailAccount(
+  client: SupabaseClient,
+  patch: EmailAccountPatch,
+): Promise<void> {
+  const ownerId = await currentOwnerId(client);
+  const { error } = await client.from('email_accounts').upsert(
+    {
+      owner_id: ownerId,
+      provider: 'agentmail',
+      from_name: patch.from_name.trim() || null,
+      from_email: patch.from_email.trim() || null,
+      reply_to: patch.reply_to.trim() || null,
+      inbox_id: patch.inbox_id.trim() || null,
+      verified: patch.verified,
+      enabled: patch.enabled,
+    },
+    { onConflict: 'owner_id' },
+  );
+
+  if (error) throw new Error(describeCloudError(error));
+}
+
+/**
+ * Create an owner-written reply draft against a real inbound event. The draft
+ * still needs the owner's approval and the normal send gates; this never sends.
+ */
+export async function createReplyDraft(
+  client: SupabaseClient,
+  reply: CloudReply,
+  subject: string,
+  body: string,
+): Promise<string> {
+  if (!reply.message_id) throw new Error('That reply is not attached to an email we sent.');
+  if (!subject.trim() || !body.trim()) throw new Error('Write a subject and a reply first.');
+
+  const ownerId = await currentOwnerId(client);
+  const { data: original, error: originalError } = await client
+    .from('outreach_messages')
+    .select('id, lead_id, contact_id, to_email')
+    .eq('id', reply.message_id)
+    .single();
+
+  if (originalError) throw new Error(describeCloudError(originalError));
+  if (!original) throw new Error('The original message no longer exists.');
+
+  const row = original as {
+    lead_id: string | null;
+    contact_id: string | null;
+    to_email: string;
+  };
+
+  const { data, error } = await client
+    .from('outreach_messages')
+    .insert({
+      owner_id: ownerId,
+      lead_id: row.lead_id,
+      contact_id: row.contact_id,
+      to_email: row.to_email,
+      subject: subject.trim(),
+      body: body.trim(),
+      status: 'draft',
+      idempotency_key: `manual-reply:${reply.id}`,
+    })
+    .select('id')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('There is already an open draft for this address. Approve or cancel it first.');
+    }
+    throw new Error(describeCloudError(error));
+  }
+
+  return String((data as { id: string }).id);
+}
+
+/** Queue an approved message for the worker. The send gates are re-checked there. */
+export async function enqueueSendEmail(
+  client: SupabaseClient,
+  messageId: string,
+): Promise<string | null> {
+  const { data, error } = await client.rpc('enqueue_agent_job', {
+    p_kind: 'relay.send_email',
+    p_payload: { messageId },
+    p_idempotency_key: `manual-send:${messageId}`,
+    p_priority: 70,
+  });
+
+  if (error) throw new Error(describeCloudError(error));
+  const job = data as { id?: string } | null;
+  return job?.id ?? null;
 }
 
 /** Queue a draft for one lead. The worker writes the text from stored facts. */
@@ -670,7 +777,7 @@ export async function loadDeals(client: SupabaseClient, limit = 60): Promise<Clo
 export async function loadReplies(client: SupabaseClient, limit = 20): Promise<CloudReply[]> {
   const { data, error } = await client
     .from('email_events')
-    .select('id, message_id, kind, intent, detail, created_at')
+    .select('id, message_id, kind, intent, detail, payload, created_at')
     .in('kind', ['replied', 'unsubscribed', 'bounced', 'complained'])
     .order('created_at', { ascending: false })
     .limit(limit);

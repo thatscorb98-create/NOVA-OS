@@ -1,0 +1,640 @@
+import React, { useEffect, useState } from 'react';
+import { Linking, Pressable, Switch, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+import { AppText } from '@/components/ui/AppText';
+import { StatusDot } from '@/components/ui/Bits';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { FadeInView } from '@/components/ui/FadeInView';
+import { FormField } from '@/components/ui/FormField';
+import { NeonButton } from '@/components/ui/NeonButton';
+import { Panel, SectionHeader } from '@/components/ui/Panel';
+import { Screen } from '@/components/ui/Screen';
+import { saveEmailAccount } from '@/lib/cloud/api';
+import { getSupabase } from '@/lib/cloud/client';
+import { getCloudConfig } from '@/lib/cloud/config';
+import { formatRelative } from '@/lib/time';
+import { useCloud } from '@/store/cloud-store';
+import { colors, radius, spacing } from '@/theme';
+
+interface ProviderHealth {
+  ok: boolean;
+  configured?: {
+    database?: boolean;
+    cronSecret?: boolean;
+    agentmail?: boolean;
+    stripe?: boolean;
+    stripeWebhook?: boolean;
+    search?: boolean;
+  };
+  worker?: { alive: boolean; last_seen_at: string | null } | null;
+}
+
+function openUrl(url: string) {
+  Linking.openURL(url).catch(() => {});
+}
+
+function StatusLine({
+  label,
+  ok,
+  detail,
+}: {
+  label: string;
+  ok: boolean;
+  detail: string;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: spacing.sm,
+        paddingVertical: spacing.sm,
+      }}
+    >
+      <StatusDot color={ok ? colors.success : colors.amber} size={6} />
+      <View style={{ flex: 1, gap: 1 }}>
+        <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+          {label}
+        </AppText>
+        <AppText variant="micro" style={{ letterSpacing: 0, color: colors.textMuted }}>
+          {detail}
+        </AppText>
+      </View>
+      <AppText variant="micro" style={{ color: ok ? colors.success : colors.amber }}>
+        {ok ? 'READY' : 'NEEDED'}
+      </AppText>
+    </View>
+  );
+}
+
+export default function ProvidersScreen() {
+  const cloud = useCloud();
+  const router = useRouter();
+
+  const config = getCloudConfig();
+  const projectRef = (() => {
+    try {
+      return new URL(config.url).hostname.split('.')[0] ?? '';
+    } catch {
+      return '';
+    }
+  })();
+  const secretsUrl = projectRef
+    ? `https://supabase.com/dashboard/project/${projectRef}/settings/functions`
+    : 'https://supabase.com/dashboard';
+  const webhookUrl = config.url ? `${config.url}/functions/v1/stripe-webhook` : '';
+  const inboxWebhookUrl = config.url ? `${config.url}/functions/v1/webhook` : '';
+
+  const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+  const [probe, setProbe] = useState(0);
+  const [fromName, setFromName] = useState('');
+  const [fromEmail, setFromEmail] = useState('');
+  const [replyTo, setReplyTo] = useState('');
+  const [inboxId, setInboxId] = useState('');
+  const [verified, setVerified] = useState(false);
+  const [senderEnabled, setSenderEnabled] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const account = cloud.emailAccount;
+  const emailOn = cloud.health?.settings?.email_enabled ?? false;
+  const paymentsOn = cloud.health?.settings?.payments_live ?? false;
+  const liveMode = cloud.health?.settings?.stripe_live_mode ?? false;
+  const worker = cloud.health?.worker;
+
+  useEffect(() => {
+    if (!config.url) return;
+    let alive = true;
+    void fetch(`${config.url}/functions/v1/health`, { headers: { accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: ProviderHealth | null) => {
+        if (alive) setProviderHealth(payload);
+      })
+      .catch(() => {
+        if (alive) setProviderHealth(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [config.url, probe]);
+
+  useEffect(() => {
+    if (!account) return;
+    setFromName(account.from_name ?? '');
+    setFromEmail(account.from_email ?? '');
+    setReplyTo(account.reply_to ?? '');
+    setInboxId(account.inbox_id ?? '');
+    setVerified(account.verified);
+    setSenderEnabled(account.enabled);
+  }, [account]);
+
+  const configured = providerHealth?.configured;
+  const agentmailReady = Boolean(configured?.agentmail);
+  const stripeReady = Boolean(configured?.stripe);
+  const stripeWebhookReady = Boolean(configured?.stripeWebhook);
+  const autopilotReady = Boolean(configured?.cronSecret) && Boolean(worker?.alive);
+  const searchReady = Boolean(configured?.search);
+
+  const saveSender = async () => {
+    const client = getSupabase();
+    if (!client) return;
+    setBusy('sender');
+    setError(null);
+    setNotice(null);
+    try {
+      await saveEmailAccount(client, {
+        from_name: fromName,
+        from_email: fromEmail,
+        reply_to: replyTo,
+        inbox_id: inboxId,
+        verified,
+        enabled: senderEnabled,
+      });
+      await cloud.refresh();
+      setNotice(
+        'Sender saved. A send still needs the Supabase AgentMail key, the email switch and every gate.',
+      );
+    } catch (thrown) {
+      setError(thrown instanceof Error ? thrown.message : 'Could not save the sender.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setEmailSwitch = async (value: boolean) => {
+    setBusy('email');
+    setError(null);
+    setNotice(null);
+    try {
+      await cloud.updateSettings({ email_enabled: value });
+      setNotice(value ? 'Email switched on. Every send still passes the gates.' : 'Email switched off.');
+    } catch (thrown) {
+      setError(thrown instanceof Error ? thrown.message : 'Could not change the email switch.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setPaymentsSwitch = async (value: boolean) => {
+    setBusy('payments');
+    setError(null);
+    setNotice(null);
+    try {
+      await cloud.updateSettings({ payments_live: value, ...(value ? {} : { stripe_live_mode: false }) });
+      setNotice(value ? 'Payments switched on. Live mode is still separate.' : 'Payments switched off.');
+    } catch (thrown) {
+      setError(thrown instanceof Error ? thrown.message : 'Could not change the payments switch.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setLive = async (value: boolean) => {
+    setBusy('live');
+    setError(null);
+    setNotice(null);
+    try {
+      await cloud.updateSettings({ stripe_live_mode: value });
+      setNotice(
+        value
+          ? 'Live mode is on. A real card can be charged after an accepted quote.'
+          : 'Live mode is off. Checkout stays in Stripe test mode.',
+      );
+    } catch (thrown) {
+      setError(thrown instanceof Error ? thrown.message : 'Could not change live mode.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!cloud.configured) {
+    return (
+      <Screen eyebrow="Nova OS" title="Providers" subtitle="Connect the services NOVA uses.">
+        <Panel accent={colors.amber}>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Connect Supabase first"
+            body="Provider keys live inside your Supabase project. Connect the project, then come back."
+            actionLabel="Cloud setup"
+            onAction={() => router.push('/cloud-setup')}
+          />
+        </Panel>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen
+      eyebrow="Nova OS"
+      title="Providers"
+      subtitle="Server-side connections. Keys never live on this phone."
+      scroll={false}
+    >
+      <KeyboardAwareScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: spacing.xl,
+          paddingBottom: spacing.xxxl,
+          gap: spacing.lg,
+        }}
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={24}
+        showsVerticalScrollIndicator={false}
+      >
+        <FadeInView>
+          <Panel style={{ gap: spacing.sm }}>
+            <AppText variant="caption">
+              NOVA reads its provider keys from Supabase function secrets. This screen checks which
+              keys exist and lets you set the sender identity and feature switches. It never asks for,
+              stores or displays a secret.
+            </AppText>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label="Supabase secrets"
+                  icon="key-outline"
+                  variant="ghost"
+                  onPress={() => openUrl(secretsUrl)}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label={probe ? 'Checking' : 'Re-check'}
+                  icon="refresh-outline"
+                  variant="ghost"
+                  onPress={() => setProbe((value) => value + 1)}
+                />
+              </View>
+            </View>
+          </Panel>
+        </FadeInView>
+
+        <FadeInView delay={40}>
+          <SectionHeader label="Autopilot" />
+          <Panel accent={autopilotReady ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <StatusDot color={autopilotReady ? colors.success : colors.amber} size={7} />
+              <AppText variant="heading">
+                {autopilotReady ? 'AUTOPILOT RUNNING' : 'AUTOPILOT NEEDS A TICK'}
+              </AppText>
+            </View>
+            <AppText variant="caption">
+              The scheduler queues one company cycle, drains the worker and continues while this phone
+              is closed. The included GitHub Actions workflow calls it every five minutes.
+            </AppText>
+            <StatusLine
+              label="Worker heartbeat"
+              ok={Boolean(worker?.alive)}
+              detail={
+                worker
+                  ? `${worker.alive ? 'Alive' : 'Stale'} · last seen ${
+                      worker.last_seen_at ? formatRelative(Date.parse(worker.last_seen_at)) : 'never'
+                    }`
+                  : 'The worker has not been seen yet.'
+              }
+            />
+            <StatusLine
+              label="Scheduler secret"
+              ok={Boolean(configured?.cronSecret)}
+              detail="WORKER_SECRET must exist in Supabase and in GitHub Secrets with the same value."
+            />
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label="Open autopilot workflow"
+                  icon="logo-github"
+                  variant="ghost"
+                  onPress={() =>
+                    openUrl(
+                      'https://github.com/thatscorb98-create/NOVA-OS/actions/workflows/nova-autopilot.yml',
+                    )
+                  }
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label="Run cycle now"
+                  icon="sync-outline"
+                  variant="ghost"
+                  onPress={() => void cloud.runCompanyCycle()}
+                  loading={cloud.busy === 'worker'}
+                />
+              </View>
+            </View>
+            <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+              FOR TRUE AUTONOMY: ADD `WORKER_SECRET` TO GITHUB SECRETS BEFORE THE DEPLOY WORKFLOW, THEN
+              RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+            </AppText>
+          </Panel>
+        </FadeInView>
+
+        <FadeInView delay={80}>
+          <SectionHeader label="AgentMail" />
+          <Panel accent={agentmailReady ? colors.success : colors.amber} style={{ gap: spacing.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <StatusDot color={agentmailReady ? colors.success : colors.amber} size={7} />
+              <AppText variant="heading">
+                {agentmailReady ? 'AGENTMAIL KEY FOUND' : 'AGENTMAIL KEY MISSING'}
+              </AppText>
+            </View>
+            <StatusLine
+              label="API key"
+              ok={agentmailReady}
+              detail="AGENTMAIL_API_KEY in Supabase function secrets."
+            />
+            <StatusLine
+              label="Sender identity"
+              ok={Boolean(account?.from_email && account?.inbox_id)}
+              detail={account?.from_email ?? 'No sender has been saved yet.'}
+            />
+            <StatusLine
+              label="Sender confirmed"
+              ok={Boolean(account?.verified)}
+              detail="Confirm the inbox in AgentMail before marking it confirmed here."
+            />
+
+            <AppText variant="caption">
+              1. Create an inbox at AgentMail and copy its address and inbox ID. 2. Create an API key.
+              3. Add it in Supabase → Project Settings → Edge Functions → Secrets as
+              `AGENTMAIL_API_KEY`. 4. Save the sender below. 5. Switch email on.
+            </AppText>
+            <NeonButton
+              label="Open AgentMail"
+              icon="open-outline"
+              variant="ghost"
+              onPress={() => openUrl('https://agentmail.to')}
+            />
+
+            <View
+              style={{
+                borderRadius: radius.md,
+                borderWidth: 1,
+                borderColor: colors.panelBorder,
+                backgroundColor: 'rgba(10, 14, 28, 0.9)',
+                padding: spacing.md,
+                gap: 4,
+              }}
+            >
+              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                INBOUND WEBHOOK
+              </AppText>
+              <AppText variant="caption" selectable>
+                {inboxWebhookUrl || 'Connect Supabase to see the endpoint.'}
+              </AppText>
+            </View>
+            <AppText variant="caption">
+              In AgentMail create a webhook for this URL. Add the custom header `x-worker-secret`
+              with the same value as WORKER_SECRET, and subscribe to message.received,
+              message.delivered, message.bounced and message.complained. Without this, the Inbox
+              stays empty: NOVA does not poll a mailbox.
+            </AppText>
+
+            <FormField
+              label="From name"
+              value={fromName}
+              onChangeText={setFromName}
+              placeholder="Local Reach Workshop"
+              maxLength={120}
+            />
+            <FormField
+              label="From email"
+              value={fromEmail}
+              onChangeText={setFromEmail}
+              placeholder="hello@yourdomain.com"
+              autoCapitalize="none"
+              keyboardType="email-address"
+              maxLength={200}
+            />
+            <FormField
+              label="Reply-to (optional)"
+              value={replyTo}
+              onChangeText={setReplyTo}
+              placeholder="hello@yourdomain.com"
+              autoCapitalize="none"
+              keyboardType="email-address"
+              maxLength={200}
+            />
+            <FormField
+              label="AgentMail inbox ID"
+              value={inboxId}
+              onChangeText={setInboxId}
+              placeholder="inbox_…"
+              autoCapitalize="none"
+              maxLength={200}
+              hint="The provider-side inbox id, not the email address."
+            />
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                  I confirmed this inbox in AgentMail
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0 }}>
+                  NOVA does not verify this claim; AgentMail still rejects a bad sender.
+                </AppText>
+              </View>
+              <Switch
+                value={verified}
+                onValueChange={setVerified}
+                trackColor={{ false: '#1A2036', true: `${colors.success}99` }}
+                thumbColor={verified ? colors.success : '#8A93B8'}
+              />
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                  Enable this sender
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0 }}>
+                  The send path re-checks this and the email switch every time.
+                </AppText>
+              </View>
+              <Switch
+                value={senderEnabled}
+                onValueChange={setSenderEnabled}
+                trackColor={{ false: '#1A2036', true: `${colors.cyan}99` }}
+                thumbColor={senderEnabled ? colors.cyan : '#8A93B8'}
+              />
+            </View>
+
+            <NeonButton
+              label={busy === 'sender' ? 'Saving…' : 'Save sender'}
+              icon="save-outline"
+              onPress={() => void saveSender()}
+              loading={busy === 'sender'}
+              disabled={Boolean(busy) || !fromEmail.trim()}
+            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                  Email switch
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0 }}>
+                  Off keeps every draft and approval in place but sends nothing.
+                </AppText>
+              </View>
+              <Switch
+                value={emailOn}
+                onValueChange={(value) => void setEmailSwitch(value)}
+                disabled={Boolean(busy)}
+                trackColor={{ false: '#1A2036', true: `${colors.cyan}99` }}
+                thumbColor={emailOn ? colors.cyan : '#8A93B8'}
+              />
+            </View>
+          </Panel>
+        </FadeInView>
+
+        <FadeInView delay={120}>
+          <SectionHeader label="Stripe" />
+          <Panel accent={stripeReady ? colors.success : colors.amber} style={{ gap: spacing.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <StatusDot color={stripeReady ? colors.success : colors.amber} size={7} />
+              <AppText variant="heading">
+                {stripeReady ? 'STRIPE KEY FOUND' : 'STRIPE KEY MISSING'}
+              </AppText>
+            </View>
+            <StatusLine
+              label="Secret key"
+              ok={stripeReady}
+              detail="STRIPE_SECRET_KEY in Supabase function secrets. Start with a test key."
+            />
+            <StatusLine
+              label="Webhook signing secret"
+              ok={stripeWebhookReady}
+              detail="STRIPE_WEBHOOK_SECRET after adding the endpoint below."
+            />
+            <AppText variant="caption">
+              1. Copy a test secret key from Stripe. 2. Add `STRIPE_SECRET_KEY` in Supabase secrets. 3.
+              Add the webhook endpoint below in Stripe and subscribe to the checkout, payment and
+              refund events. 4. Add its signing secret as `STRIPE_WEBHOOK_SECRET`. 5. Switch payments
+              on here.
+            </AppText>
+            <View
+              style={{
+                borderRadius: radius.md,
+                borderWidth: 1,
+                borderColor: colors.panelBorder,
+                backgroundColor: 'rgba(10, 14, 28, 0.9)',
+                padding: spacing.md,
+              }}
+            >
+              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                WEBHOOK ENDPOINT
+              </AppText>
+              <AppText variant="caption" selectable style={{ marginTop: 4 }}>
+                {webhookUrl || 'Connect Supabase to see the endpoint.'}
+              </AppText>
+            </View>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label="Stripe test keys"
+                  icon="key-outline"
+                  variant="ghost"
+                  onPress={() => openUrl('https://dashboard.stripe.com/test/apikeys')}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <NeonButton
+                  label="Stripe webhooks"
+                  icon="git-branch-outline"
+                  variant="ghost"
+                  onPress={() => openUrl('https://dashboard.stripe.com/test/webhooks')}
+                />
+              </View>
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                  Payments
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0 }}>
+                  Checkout still requires an accepted quote and a verified webhook.
+                </AppText>
+              </View>
+              <Switch
+                value={paymentsOn}
+                onValueChange={(value) => void setPaymentsSwitch(value)}
+                disabled={Boolean(busy)}
+                trackColor={{ false: '#1A2036', true: `${colors.success}99` }}
+                thumbColor={paymentsOn ? colors.success : '#8A93B8'}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                  Live mode
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0 }}>
+                  Off uses Stripe test checkout. On can charge a real card.
+                </AppText>
+              </View>
+              <Switch
+                value={liveMode}
+                onValueChange={(value) => void setLive(value)}
+                disabled={Boolean(busy) || !paymentsOn}
+                trackColor={{ false: '#1A2036', true: `${colors.danger}99` }}
+                thumbColor={liveMode ? colors.danger : '#8A93B8'}
+              />
+            </View>
+          </Panel>
+        </FadeInView>
+
+        <FadeInView delay={160}>
+          <SectionHeader label="Discovery (optional)" />
+          <Panel style={{ gap: spacing.sm }}>
+            <StatusLine
+              label="Search provider"
+              ok={searchReady}
+              detail="SEARCH_PROVIDER plus TAVILY_API_KEY or BRAVE_SEARCH_API_KEY in Supabase secrets."
+            />
+            <AppText variant="caption">
+              Without a search key ATLAS can still be run, but it records zero results. It never
+              invents a business.
+            </AppText>
+            <NeonButton
+              label="Open secrets"
+              icon="key-outline"
+              variant="ghost"
+              onPress={() => openUrl(secretsUrl)}
+            />
+          </Panel>
+        </FadeInView>
+
+        {notice ? (
+          <Panel accent={colors.success}>
+            <AppText variant="caption">{notice}</AppText>
+          </Panel>
+        ) : null}
+
+        {error ? (
+          <Panel accent={colors.danger}>
+            <AppText variant="caption" style={{ color: colors.danger }}>
+              {error}
+            </AppText>
+          </Panel>
+        ) : null}
+
+        <Panel>
+          <AppText variant="caption">
+            Provider keys belong in Supabase function secrets, never in this app, a screenshot or a
+            chat. The app only sees boolean status from the public health endpoint. The status check
+            confirms a key exists, not that Stripe or AgentMail will accept a charge or a send.
+          </AppText>
+        </Panel>
+
+        <Pressable onPress={() => openUrl(secretsUrl)} style={{ paddingVertical: spacing.sm }}>
+          <AppText variant="micro" align="center" style={{ color: colors.cyan }}>
+            OPEN SUPABASE FUNCTION SECRETS
+          </AppText>
+        </Pressable>
+      </KeyboardAwareScrollView>
+    </Screen>
+  );
+}

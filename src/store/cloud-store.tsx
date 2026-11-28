@@ -139,6 +139,7 @@ interface CloudContextValue {
     geography?: string[];
     daily_lead_cap?: number;
     score_threshold?: number;
+    email_enabled?: boolean;
     payments_live?: boolean;
     stripe_live_mode?: boolean;
   }) => Promise<CloudResult>;
@@ -710,6 +711,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       geography?: string[];
       daily_lead_cap?: number;
       score_threshold?: number;
+      email_enabled?: boolean;
       payments_live?: boolean;
       stripe_live_mode?: boolean;
     }): Promise<CloudResult> => {

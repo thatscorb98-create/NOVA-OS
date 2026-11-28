@@ -2,6 +2,38 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.6.6] — 2026-11-28
+
+Twelfth Android release (`versionCode` 12).
+
+### Added
+
+- **Agents on the Home screen.** All seven agents are in a horizontal roster, and each card says
+  **Working** with the mission title while it is actually thinking or running work.
+- **Lead register on the Agents screen.** The cloud lead register shows business name, score,
+  status, discovery age and the recommended service, with a path into the full pipeline.
+- **Mail.** A new Inbox / Outbox / Drafts screen. Inbox reads real AgentMail replies, Outbox shows
+  what was sent and its provider status, and Drafts lets the owner approve autonomous drafts or
+  queue them for sending.
+- **Manual replies.** A reply composer creates an owner-written draft against the original message;
+  it is never sent directly. Approval and every send gate still apply.
+- **Providers.** A secure setup screen for AgentMail, Stripe and discovery. It shows key presence,
+  saves the AgentMail sender identity, controls the email/payments/live switches, and links to the
+  Supabase secrets page. Keys never enter the app.
+- **AgentMail inbound.** The webhook accepts AgentMail's `message.received`, `message.delivered`,
+  `message.bounced` and `message.complained` events and records them through the existing
+  `record_email_event` path. The screen shows the endpoint and the `x-worker-secret` custom header
+  to add in AgentMail.
+- **Autopilot tick.** `nova-autopilot.yml` calls the Supabase scheduler every five minutes from
+  GitHub Actions, so the company loop can run without the phone being open. It requires a stable
+  `WORKER_SECRET` in GitHub and Supabase.
+
+### Fixed
+
+- **Keyboard.** Replaced the built-in keyboard avoider with `react-native-keyboard-controller` on
+  the chat, agent, core, memory, mission, project and cloud setup forms, and set Android to resize
+  for the keyboard.
+
 ## [0.6.5] — 2026-11-28
 
 Eleventh Android release (`versionCode` 11).
