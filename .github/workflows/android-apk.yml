@@ -199,6 +199,9 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download APK
         uses: actions/download-artifact@v4
         with:
@@ -211,10 +214,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # A clean Android 14 x86_64 image: install the APK, start it, confirm the
-      # process stays alive, then install the same APK again with -r. That is
-      # the same replace path an update uses, so a broken package or a changed
-      # key fails here instead of on the phone.
+      # A clean Android 14 x86_64 image. The test script installs the APK,
+      # starts it, confirms the process stays alive, then installs it again with
+      # -r, the same replace path an update uses.
       - name: Install, launch and replace on a clean Android 14 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -223,21 +225,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -eu
-            adb install build-output/nova-os.apk
-            adb shell pm path com.novaos.app
-            adb shell am start -W -n com.novaos.app/.MainActivity
-            sleep 10
-            PID=$(adb shell pidof com.novaos.app | tr -d '\r')
-            if [ -z "$PID" ]; then
-              echo "::error::The app is not running 10s after launch."
-              adb logcat -d -t 400
-              exit 1
-            fi
-            echo "App running as pid $PID"
-            adb install -r build-output/nova-os.apk
-            adb shell pm path com.novaos.app
+          script: sh scripts/emulator-install-test.sh
 
   publish:
     name: Publish download
