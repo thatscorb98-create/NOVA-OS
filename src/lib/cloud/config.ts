@@ -29,6 +29,36 @@ function clean(url: string, key: string): CloudConnection {
   return { url: url.trim().replace(/\/+$/, ''), key: key.trim() };
 }
 
+/** Reads the role claim from a legacy Supabase JWT without a dependency. */
+function jwtRole(token: string): string | null {
+  const payload = token.split('.')[1];
+  if (!payload) return null;
+
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+  let bits = 0;
+  let value = 0;
+  let json = '';
+
+  for (const char of normalized) {
+    const index = alphabet.indexOf(char);
+    if (index === -1) continue;
+    value = (value << 6) | index;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      json += String.fromCharCode((value >> bits) & 0xff);
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(json) as { role?: unknown };
+    return typeof parsed.role === 'string' ? parsed.role : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getCloudConfig(): CloudConnection {
   return { ...active };
 }
@@ -47,6 +77,12 @@ export function validateCloudConnection(url: string, key: string): string | null
   }
   if (value.key.length < 20) {
     return 'That key looks too short. Copy the whole Publishable key.';
+  }
+  if (/^sb_secret_/i.test(value.key)) {
+    return 'That is a secret key. Use the Publishable key (sb_publishable_…): a secret key must never be on the phone.';
+  }
+  if (/^eyJ/.test(value.key) && jwtRole(value.key) === 'service_role') {
+    return 'That is the service-role key. Use the Publishable key instead: the service-role key bypasses row security and must never be in the app.';
   }
   if (!/^sb_publishable_/i.test(value.key) && !/^eyJ/.test(value.key)) {
     return 'Paste the Publishable key from Supabase. It starts with sb_publishable_.';

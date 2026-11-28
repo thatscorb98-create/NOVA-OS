@@ -2,6 +2,19 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.6.5] — 2026-11-28
+
+Eleventh Android release (`versionCode` 11).
+
+### Fixed
+
+- **Service-role keys are refused.** The setup screen now reads the role claim from a legacy
+  Supabase JWT (and recognises `sb_secret_…` keys) and refuses to save a key that bypasses row
+  level security, with a message telling the owner to use the Publishable key instead.
+- **Build summary matches the app.** A build without baked-in cloud defaults now says to connect
+  from **Cloud → Open setup guide** instead of calling the APK "local-only" and pointing at
+  repository variables.
+
 ## [0.6.4] — 2026-11-28
 
 Tenth Android release (`versionCode` 10).
