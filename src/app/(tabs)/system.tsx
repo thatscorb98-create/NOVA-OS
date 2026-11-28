@@ -81,8 +81,7 @@ function Bullet({ tone, text }: { tone: 'live' | 'planned'; text: string }) {
 
 export default function SystemScreen() {
   const router = useRouter();
-  const { missions, projects, messages, activity, threads, agents, memories, resetWorkspace } =
-    useNova();
+  const { projects, messages, activity, threads, agents, memories, resetWorkspace } = useNova();
   const runtime = useAgentRuntime();
   const cloud = useCloud();
   const memoryCounts = countMemoriesByScope(memories);
@@ -115,7 +114,7 @@ export default function SystemScreen() {
   const handleReset = () => {
     Alert.alert(
       'Reset workspace?',
-      'Missions, projects, conversations, agent memory and the activity log stored on this device will be erased. Your API key stays in the keystore.',
+      'Projects, conversations, agent memory and the activity log stored on this device will be erased. Your API key stays in the keystore.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -151,7 +150,7 @@ export default function SystemScreen() {
           <AppText variant="caption" style={{ marginTop: spacing.sm }}>
             {runtime.hasKey
               ? 'Agents make real NVIDIA NIM requests. Every result is stored on this device.'
-              : 'No model key is stored. Agents will not answer and missions will not run until you connect the core.'}
+              : 'No model key is stored. Agents will not answer in local chat until you connect the core.'}
           </AppText>
 
           <View style={{ marginTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.hairline }}>
@@ -189,7 +188,7 @@ export default function SystemScreen() {
               : cloud.status === 'signed_out'
                 ? 'A cloud project is configured. Sign in to reach the persistent queue, company memory and the worker.'
                 : cloud.status === 'online'
-                  ? 'The queue, company memory and worker are reachable. Local missions and conversations are unaffected.'
+                  ? 'The queue, company memory and worker are reachable. The agents keep working from the server; local chat is separate.'
                   : 'The cloud project is configured but the last request failed. Open it for the error.'}
           </AppText>
 
@@ -277,12 +276,6 @@ export default function SystemScreen() {
           onAction={() => router.push('/agents')}
         />
         <Panel>
-          <InfoRow label="Missions" value={String(missions.length)} />
-          <InfoRow
-            label="Delivered results"
-            value={String(missions.filter((mission) => mission.result).length)}
-            color={colors.success}
-          />
           <InfoRow label="Projects" value={String(projects.length)} />
           <InfoRow label="NOVA messages" value={String(messages.length)} />
           <InfoRow label="Agent messages" value={String(threadCount)} />

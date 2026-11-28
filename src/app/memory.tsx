@@ -300,7 +300,7 @@ export default function MemoryScreen() {
           title={memories.length === 0 ? 'Nothing remembered yet' : 'No matches'}
           body={
             memories.length === 0
-              ? 'Agents save facts as they work, and completed missions write memory automatically. You can also add one yourself.'
+              ? 'Agents save facts as they work and when you teach them something. You can also add one yourself.'
               : 'No memory matches this search and filter. Clear the search or switch filters.'
           }
           actionLabel={memories.length === 0 ? 'Add memory' : undefined}

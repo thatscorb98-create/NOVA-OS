@@ -12,9 +12,8 @@ import { FadeInView } from '@/components/ui/FadeInView';
 import { NeonButton } from '@/components/ui/NeonButton';
 import { AgentCard } from '@/components/nova/AgentCard';
 import { NovaOrb } from '@/components/nova/NovaOrb';
-import { MISSION_STATUS_META } from '@/components/nova/MissionCard';
 import { AGENTS, getAgent } from '@/data/agents';
-import { isMissionOpen } from '@/lib/mission';
+import { agentCloudWork, jobAgent, jobLabel } from '@/lib/agent-work';
 import { formatRelative } from '@/lib/time';
 import { useAgentRuntime } from '@/store/agent-runtime';
 import { useCloud } from '@/store/cloud-store';
@@ -23,57 +22,89 @@ import { colors, spacing } from '@/theme';
 import type { ActivityEvent, IconName } from '@/types/nova';
 
 const ACTIVITY_ICONS: Record<ActivityEvent['kind'], IconName> = {
-  mission: 'compass-outline',
+  mission: 'pulse-outline',
   project: 'layers-outline',
   chat: 'chatbubble-ellipses-outline',
   system: 'pulse-outline',
   agent: 'people-outline',
 };
 
+function jobTone(status: string): string {
+  switch (status) {
+    case 'running':
+      return colors.cyan;
+    case 'queued':
+      return colors.violetBright;
+    case 'succeeded':
+      return colors.success;
+    case 'failed':
+    case 'dead':
+      return colors.danger;
+    default:
+      return colors.textDim;
+  }
+}
+
 export default function HomeScreen() {
   const router = useRouter();
-  const { missions, projects, activity, memories } = useNova();
+  const { activity, memories } = useNova();
   const runtime = useAgentRuntime();
   const cloud = useCloud();
 
-  const openMissions = missions.filter(isMissionOpen);
-  const delivered = missions.filter((mission) => mission.result).length;
-  const activeCountFor = (agentId: string) =>
-    openMissions.filter((mission) => mission.agentId === agentId).length;
-  const activeMissionFor = (agentId: string) =>
-    openMissions.find(
-      (mission) => mission.agentId === agentId && runtime.isBusy(`mission:${mission.id}`),
-    );
+  const cloudOn = Boolean(cloud.session);
+  const localActivity = activity.filter((event) => event.kind !== 'mission');
+  const workerAlive = Boolean(cloud.health?.worker?.alive);
+  const mode = cloud.health?.settings?.autonomy_mode?.toUpperCase() ?? 'OFFLINE';
+  const runningJobs = cloud.jobs.filter((job) => job.status === 'running').length;
+  const queuedJobs = cloud.health?.queue.queued ?? 0;
+
+  const workFor = (agentId: string) =>
+    agentCloudWork(cloud.jobs, agentId as (typeof AGENTS)[number]['id']);
   const agentBusy = (agentId: string) =>
-    runtime.isBusy(`agent:${agentId}`) || Boolean(activeMissionFor(agentId));
+    runtime.isBusy(`agent:${agentId}`) || workFor(agentId).running;
   const agentActivity = (agentId: string) => {
-    const mission = activeMissionFor(agentId);
-    if (mission) {
-      return mission.title.length > 24 ? `${mission.title.slice(0, 24)}…` : mission.title;
-    }
-    return runtime.isBusy(`agent:${agentId}`) ? 'Thinking' : null;
+    const work = workFor(agentId);
+    if (work.running && work.activity) return work.activity;
+    return runtime.isBusy(`agent:${agentId}`) ? 'Thinking' : work.activity;
   };
 
-  const summary =
-    openMissions.length === 0
-      ? 'No missions in flight. Create one and NOVA routes it to a specialist.'
-      : `${openMissions.length} mission${openMissions.length === 1 ? '' : 's'} in flight across your network.`;
+  const summary = !cloudOn
+    ? 'Connect the cloud and NOVA will keep working while this phone is closed.'
+    : workerAlive
+      ? 'The company loop is live. Agents pull work from the queue without a mission.'
+      : 'The cloud is connected. Wake the worker and the queue takes over.';
+
+  const runCycle = () => {
+    if (!cloudOn) {
+      router.push('/cloud');
+      return;
+    }
+    void cloud.runCompanyCycle();
+  };
+
+  React.useEffect(() => {
+    if (!cloud.session) return;
+    const timer = setInterval(() => {
+      void cloud.refresh();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [cloud.session, cloud.refresh]);
 
   return (
     <Screen
       eyebrow="Nova OS"
       title="Command Center"
-      subtitle="Your autonomous operations hub."
+      subtitle="Always-on operations."
       right={
         <StatusPill
-          label={runtime.hasKey ? 'Core online' : 'Core offline'}
-          color={runtime.hasKey ? colors.success : colors.amber}
+          label={workerAlive ? 'Autopilot live' : cloudOn ? 'Worker idle' : 'Cloud offline'}
+          color={workerAlive ? colors.success : cloudOn ? colors.amber : colors.textDim}
         />
       }
     >
       <FadeInView>
         <Panel glow style={{ alignItems: 'center', paddingVertical: spacing.xxl }}>
-          <NovaOrb size={148} offline={!runtime.hasKey} />
+          <NovaOrb size={148} offline={!cloudOn && !runtime.hasKey} />
 
           <AppText variant="title" style={{ marginTop: spacing.md, letterSpacing: 7 }}>
             NOVA
@@ -84,12 +115,12 @@ export default function HomeScreen() {
           <AppText
             variant="caption"
             align="center"
-            style={{ marginTop: spacing.md, maxWidth: 280 }}
+            style={{ marginTop: spacing.md, maxWidth: 290 }}
           >
             {summary}
           </AppText>
 
-          <Pressable onPress={() => router.push('/core')} hitSlop={6}>
+          <Pressable onPress={() => router.push('/providers')} hitSlop={6}>
             {({ pressed }) => (
               <AppText
                 variant="micro"
@@ -97,12 +128,20 @@ export default function HomeScreen() {
                 style={{
                   marginTop: spacing.md,
                   letterSpacing: 0.7,
-                  color: runtime.hasKey ? colors.success : pressed ? colors.cyanBright : colors.amber,
+                  color: workerAlive
+                    ? colors.success
+                    : cloudOn
+                      ? colors.amber
+                      : pressed
+                        ? colors.cyanBright
+                        : colors.textDim,
                 }}
               >
-                {runtime.hasKey
-                  ? `CORE LINKED · ${runtime.model.split('/')[1]?.toUpperCase() ?? runtime.model}`
-                  : 'CORE OFFLINE · TAP TO CONNECT YOUR MODEL KEY'}
+                {workerAlive
+                  ? `AUTOPILOT RUNNING · ${mode}`
+                  : cloudOn
+                    ? 'AUTOPILOT IDLE · OPEN PROVIDERS TO WAKE THE WORKER'
+                    : 'CLOUD OFFLINE · TAP TO CONNECT'}
               </AppText>
             )}
           </Pressable>
@@ -136,10 +175,11 @@ export default function HomeScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <NeonButton
-                label="New Mission"
-                icon="add"
+                label={cloudOn ? 'Run now' : 'Connect cloud'}
+                icon={cloudOn ? 'play-outline' : 'cloud-outline'}
                 variant="ghost"
-                onPress={() => router.push('/mission-new')}
+                onPress={runCycle}
+                loading={cloud.busy === 'worker'}
               />
             </View>
           </View>
@@ -148,32 +188,33 @@ export default function HomeScreen() {
 
       <FadeInView delay={80}>
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg }}>
-          <StatTile value={String(openMissions.length)} label="Open missions" />
-          <StatTile value={String(delivered)} label="Delivered" accent={colors.emerald} />
-          <StatTile value={String(AGENTS.length)} label="Agents" accent={colors.cyan} />
+          <StatTile
+            value={cloudOn ? String(runningJobs) : '—'}
+            label="Active jobs"
+            accent={colors.cyan}
+          />
+          <StatTile value={cloudOn ? String(queuedJobs) : '—'} label="Queued" accent={colors.violetBright} />
+          <StatTile value={cloudOn ? String(cloud.leads.length) : '—'} label="Leads" accent={colors.emerald} />
         </View>
       </FadeInView>
 
-      <FadeInView delay={90} style={{ marginTop: spacing.md }}>
+      <FadeInView delay={110} style={{ marginTop: spacing.md }}>
         <Panel onPress={() => router.push('/providers')} style={{ paddingVertical: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <StatusDot
-              color={cloud.health?.worker?.alive ? colors.success : colors.amber}
-              size={5}
-            />
+            <StatusDot color={workerAlive ? colors.success : colors.amber} size={5} />
             <AppText variant="micro" style={{ flex: 1, letterSpacing: 0.5 }}>
-              {cloud.health?.worker?.alive
-                ? `AUTOPILOT RUNNING · ${cloud.health.settings?.autonomy_mode?.toUpperCase() ?? 'ACTIVE'}`
-                : cloud.session
-                  ? 'AUTOPILOT IDLE · TAP TO CONNECT THE WORKER'
-                  : 'AUTOPILOT OFFLINE · SIGN IN TO THE CLOUD'}
+              {workerAlive
+                ? `${runningJobs} RUNNING · ${queuedJobs} QUEUED · AUTOPILOT CHECKS EVERY 5 MIN`
+                : cloudOn
+                  ? 'WORKER OFFLINE · THE QUEUE WAITS FOR THE NEXT TICK'
+                  : 'SIGN IN TO START THE ALWAYS-ON COMPANY LOOP'}
             </AppText>
             <Ionicons name="chevron-forward" size={13} color={colors.textDim} />
           </View>
         </Panel>
       </FadeInView>
 
-      <FadeInView delay={110} style={{ marginTop: spacing.lg }}>
+      <FadeInView delay={140} style={{ marginTop: spacing.lg }}>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 1 }}>
             <NeonButton
@@ -194,34 +235,46 @@ export default function HomeScreen() {
         </View>
       </FadeInView>
 
-      <FadeInView delay={140} style={{ marginTop: spacing.xxl }}>
+      <FadeInView delay={180} style={{ marginTop: spacing.xxl }}>
         <SectionHeader
-          label="Mission control"
-          actionLabel="View all"
-          onAction={() => router.push('/missions')}
+          label="Live operations"
+          actionLabel={cloudOn ? 'Refresh' : 'Connect'}
+          onAction={() => {
+            if (cloudOn) void cloud.refresh();
+            else router.push('/cloud');
+          }}
         />
         <Panel padded={false}>
-          {openMissions.length === 0 ? (
+          {!cloudOn ? (
             <View style={{ padding: spacing.lg }}>
               <EmptyState
                 compact
-                icon="compass-outline"
-                title="No active missions"
-                body="Missions you create are tracked here until they are complete."
-                actionLabel="Create mission"
-                onAction={() => router.push('/mission-new')}
+                icon="cloud-offline-outline"
+                title="The loop is offline"
+                body="Sign in to the cloud. NOVA will queue company work and keep running after this phone is closed."
+                actionLabel="Connect cloud"
+                onAction={() => router.push('/cloud')}
+              />
+            </View>
+          ) : cloud.jobs.length === 0 ? (
+            <View style={{ padding: spacing.lg }}>
+              <EmptyState
+                compact
+                icon="pulse-outline"
+                title="Queue idle"
+                body="The autopilot wakes every five minutes and chooses the next useful company action."
+                actionLabel="Run a cycle now"
+                onAction={runCycle}
               />
             </View>
           ) : (
-            openMissions.slice(0, 3).map((mission, index) => {
-              const agent = getAgent(mission.agentId);
-              const meta = MISSION_STATUS_META[mission.status];
-
+            cloud.jobs.slice(0, 6).map((job, index) => {
+              const owner = jobAgent(job.kind);
+              const agent = owner ? getAgent(owner) : null;
               return (
-                <Pressable
-                  key={mission.id}
-                  onPress={() => router.push(`/mission/${mission.id}`)}
-                  style={({ pressed }) => ({
+                <View
+                  key={job.id}
+                  style={{
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: spacing.md,
@@ -229,27 +282,30 @@ export default function HomeScreen() {
                     paddingVertical: spacing.md,
                     borderTopWidth: index === 0 ? 0 : 1,
                     borderTopColor: colors.hairline,
-                    opacity: pressed ? 0.7 : 1,
-                  })}
+                  }}
                 >
-                  <StatusDot color={meta.color} />
+                  <StatusDot color={jobTone(job.status)} size={5} />
                   <View style={{ flex: 1 }}>
-                    <AppText variant="bodyStrong" numberOfLines={1}>
-                      {mission.title}
+                    <AppText variant="bodyStrong" numberOfLines={1} style={{ fontSize: 13 }}>
+                      {jobLabel(job.kind)}
                     </AppText>
-                    <AppText variant="micro" style={{ marginTop: 2 }}>
-                      {agent.name} · {meta.label.toUpperCase()}
+                    <AppText variant="micro" numberOfLines={1} style={{ marginTop: 2 }}>
+                      {`${agent?.name ?? 'NOVA'} · ${job.status.toUpperCase()} · ${formatRelative(
+                        Date.parse(job.created_at),
+                      ).toUpperCase()}`}
                     </AppText>
                   </View>
-                  <Ionicons name="chevron-forward" size={14} color={colors.textDim} />
-                </Pressable>
+                  {job.status === 'running' ? (
+                    <StatusPill label="Working" color={colors.cyan} />
+                  ) : null}
+                </View>
               );
             })
           )}
         </Panel>
       </FadeInView>
 
-      <FadeInView delay={200} style={{ marginTop: spacing.xxl }}>
+      <FadeInView delay={220} style={{ marginTop: spacing.xxl }}>
         <SectionHeader
           label="Agent network"
           actionLabel="View all"
@@ -260,30 +316,74 @@ export default function HomeScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.xl }}
         >
-          {AGENTS.map((agent) => (
-            <View key={agent.id} style={{ width: 272 }}>
-              <AgentCard
-                agent={agent}
-                compact
-                activeMissions={activeCountFor(agent.id)}
-                busy={agentBusy(agent.id)}
-                activity={agentActivity(agent.id)}
-                onPress={() => router.push(`/agent/${agent.id}`)}
-              />
-            </View>
-          ))}
+          {AGENTS.map((agent) => {
+            const work = workFor(agent.id);
+            return (
+              <View key={agent.id} style={{ width: 272 }}>
+                <AgentCard
+                  agent={agent}
+                  compact
+                  busy={agentBusy(agent.id)}
+                  activity={agentActivity(agent.id)}
+                  queued={work.queued}
+                  idleLabel={cloudOn ? 'Always on' : 'Ready'}
+                  onPress={() => router.push(`/agent/${agent.id}`)}
+                />
+              </View>
+            );
+          })}
         </ScrollView>
       </FadeInView>
 
       <FadeInView delay={260} style={{ marginTop: spacing.xxl }}>
-        <SectionHeader label="Recent activity" />
+        <SectionHeader label="Operations feed" />
         <Panel padded={false}>
-          {activity.length === 0 ? (
+          {cloudOn ? (
+            cloud.events.length === 0 ? (
+              <AppText variant="caption" style={{ padding: spacing.lg }}>
+                No cloud events yet. Run a cycle and the real worker log appears here.
+              </AppText>
+            ) : (
+              cloud.events.slice(0, 5).map((event, index) => (
+                <View
+                  key={event.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: spacing.md,
+                    paddingHorizontal: spacing.lg,
+                    paddingVertical: spacing.md,
+                    borderTopWidth: index === 0 ? 0 : 1,
+                    borderTopColor: colors.hairline,
+                  }}
+                >
+                  <Ionicons
+                    name={event.level === 'error' ? 'alert-circle-outline' : 'pulse-outline'}
+                    size={14}
+                    color={event.level === 'error' ? colors.danger : colors.cyan}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="bodyStrong" style={{ fontSize: 13 }} numberOfLines={2}>
+                      {event.message}
+                    </AppText>
+                    {event.kind ? (
+                      <AppText variant="micro" style={{ marginTop: 2 }}>
+                        {event.kind.toUpperCase()}
+                      </AppText>
+                    ) : null}
+                  </View>
+                  <AppText variant="micro">
+                    {formatRelative(Date.parse(event.created_at)).toUpperCase()}
+                  </AppText>
+                </View>
+              ))
+            )
+          ) : localActivity.length === 0 ? (
             <AppText variant="caption" style={{ padding: spacing.lg }}>
-              Your workspace log is empty. Missions and projects you create appear here.
+              Your workspace log is empty. Real work and cloud events appear here.
             </AppText>
           ) : (
-            activity.slice(0, 5).map((event, index) => (
+            localActivity.slice(0, 5).map((event, index) => (
               <View
                 key={event.id}
                 style={{

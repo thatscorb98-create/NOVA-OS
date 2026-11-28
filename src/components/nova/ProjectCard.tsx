@@ -10,8 +10,6 @@ import type { Project } from '@/types/nova';
 
 interface ProjectCardProps {
   project: Project;
-  totalMissions: number;
-  completedMissions: number;
   memoryCount?: number;
   onOpenMemory?: () => void;
   onDelete: () => void;
@@ -19,14 +17,10 @@ interface ProjectCardProps {
 
 export function ProjectCard({
   project,
-  totalMissions,
-  completedMissions,
   memoryCount = 0,
   onOpenMemory,
   onDelete,
 }: ProjectCardProps) {
-  const progress = totalMissions === 0 ? 0 : completedMissions / totalMissions;
-
   return (
     <Panel accent={project.accent} style={{ padding: spacing.lg }}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
@@ -65,54 +59,32 @@ export function ProjectCard({
         </Pressable>
       </View>
 
-      <View style={{ marginTop: spacing.lg }}>
-        <View
-          style={{
-            height: 4,
-            borderRadius: 2,
-            backgroundColor: 'rgba(255,255,255,0.06)',
-            overflow: 'hidden',
-          }}
-        >
-          <View
-            style={{
-              width: `${Math.min(100, Math.round(progress * 100))}%`,
-              height: '100%',
-              borderRadius: 2,
-              backgroundColor: project.accent,
-            }}
-          />
-        </View>
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            marginTop: spacing.sm,
-          }}
-        >
-          <AppText variant="micro">
-            {totalMissions === 0
-              ? 'NO MISSIONS LINKED'
-              : `${completedMissions}/${totalMissions} MISSIONS COMPLETE`}
-          </AppText>
+      <View
+        style={{
+          marginTop: spacing.lg,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        {onOpenMemory ? (
+          <Pressable
+            onPress={onOpenMemory}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Open memory for project ${project.name}`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+          >
+            <Ionicons name="library-outline" size={11} color={project.accent} />
+            <AppText variant="micro" style={{ color: project.accent }}>
+              {memoryCount} MEMORY
+            </AppText>
+          </Pressable>
+        ) : (
+          <View />
+        )}
 
-          {onOpenMemory ? (
-            <Pressable
-              onPress={onOpenMemory}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={`Open memory for project ${project.name}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-            >
-              <Ionicons name="library-outline" size={11} color={project.accent} />
-              <AppText variant="micro" style={{ color: project.accent }}>
-                {memoryCount} MEMORY
-              </AppText>
-            </Pressable>
-          ) : null}
-
-          <AppText variant="micro">{formatRelative(project.createdAt).toUpperCase()}</AppText>
-        </View>
+        <AppText variant="micro">{formatRelative(project.createdAt).toUpperCase()}</AppText>
       </View>
     </Panel>
   );

@@ -108,7 +108,7 @@ export default function CoreScreen() {
               </View>
               <AppText variant="caption" style={{ marginTop: spacing.sm }}>
                 {hasKey
-                  ? 'A key is stored on this device. Every agent conversation and mission runs through NVIDIA NIM with real requests.'
+                  ? 'A key is stored on this device. Every local agent conversation runs through NVIDIA NIM with real requests.'
                   : 'NOVA and its specialists cannot think until you add an NVIDIA NIM API key. Nothing is simulated without one.'}
               </AppText>
             </Panel>

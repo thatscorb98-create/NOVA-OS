@@ -19,12 +19,11 @@ const TAB_META: Record<string, TabMeta> = {
   index: { label: 'Home', icon: 'grid-outline', activeIcon: 'grid' },
   chat: { label: 'Chat', icon: 'sparkles-outline', activeIcon: 'sparkles' },
   agents: { label: 'Agents', icon: 'people-outline', activeIcon: 'people' },
-  missions: { label: 'Missions', icon: 'compass-outline', activeIcon: 'compass' },
   projects: { label: 'Projects', icon: 'layers-outline', activeIcon: 'layers' },
   system: { label: 'System', icon: 'settings-outline', activeIcon: 'settings' },
 };
 
-/** Custom bottom navigation: six modules on one continuous command surface. */
+/** Custom bottom navigation: five modules on one continuous command surface. */
 export function NovaTabBar({ state, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
 

@@ -155,7 +155,7 @@ export default function CloudScreen() {
               : cloud.status === 'signed_out'
                 ? 'The project is configured. Sign in to reach the persistent queue, company memory and the worker that runs when this phone is closed.'
                 : cloud.status === 'online'
-                  ? 'The queue, company memory and worker are reachable. Local missions and conversations are unaffected.'
+                  ? 'The queue, company memory and worker are reachable. The agents keep working from the server; local chat is separate.'
                   : cloud.status === 'error'
                     ? 'The project is configured but the last request failed. Check the message below, then refresh.'
                     : 'Reaching the cloud project…'}

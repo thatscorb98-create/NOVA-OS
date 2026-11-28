@@ -11,10 +11,10 @@ import { NeonButton } from '@/components/ui/NeonButton';
 import { StatusDot } from '@/components/ui/Bits';
 import { AgentCard } from '@/components/nova/AgentCard';
 import { AGENTS } from '@/data/agents';
+import { agentCloudWork } from '@/lib/agent-work';
 import { formatRelative } from '@/lib/time';
 import { useAgentRuntime } from '@/store/agent-runtime';
 import { useCloud } from '@/store/cloud-store';
-import { useNova } from '@/store/nova-store';
 import { colors, spacing } from '@/theme';
 import type { LeadStatus } from '@/lib/cloud/types';
 
@@ -35,25 +35,22 @@ function leadTone(status: LeadStatus): string {
 
 export default function AgentsScreen() {
   const router = useRouter();
-  const { missions } = useNova();
   const runtime = useAgentRuntime();
   const cloud = useCloud();
 
-  const openMissions = missions.filter((mission) => mission.status !== 'complete');
   const [nova, ...specialists] = AGENTS;
+  const cloudOn = Boolean(cloud.session);
+  const workerAlive = Boolean(cloud.health?.worker?.alive);
+  const queued = cloud.health?.queue.queued ?? 0;
 
-  const activeMissionFor = (agentId: string) =>
-    openMissions.find(
-      (mission) => mission.agentId === agentId && runtime.isBusy(`mission:${mission.id}`),
-    );
+  const workFor = (agentId: string) =>
+    agentCloudWork(cloud.jobs, agentId as (typeof AGENTS)[number]['id']);
   const agentBusy = (agentId: string) =>
-    runtime.isBusy(`agent:${agentId}`) || Boolean(activeMissionFor(agentId));
+    runtime.isBusy(`agent:${agentId}`) || workFor(agentId).running;
   const agentActivity = (agentId: string) => {
-    const mission = activeMissionFor(agentId);
-    if (mission) {
-      return mission.title.length > 24 ? `${mission.title.slice(0, 24)}…` : mission.title;
-    }
-    return runtime.isBusy(`agent:${agentId}`) ? 'Thinking' : null;
+    const work = workFor(agentId);
+    if (work.running && work.activity) return work.activity;
+    return runtime.isBusy(`agent:${agentId}`) ? 'Thinking' : work.activity;
   };
 
   return (
@@ -83,13 +80,41 @@ export default function AgentsScreen() {
         </View>
       </FadeInView>
 
-      <FadeInView delay={40} style={{ marginTop: spacing.xxl }}>
+      <FadeInView delay={40} style={{ marginTop: spacing.md }}>
+        <Panel accent={workerAlive ? colors.success : colors.amber} style={{ gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot color={workerAlive ? colors.success : colors.amber} size={6} />
+            <AppText variant="bodyStrong" style={{ flex: 1, fontSize: 13 }}>
+              {workerAlive ? 'ALWAYS-ON LOOP RUNNING' : cloudOn ? 'WORKER IDLE' : 'CLOUD OFFLINE'}
+            </AppText>
+            <AppText variant="micro" style={{ color: colors.textMuted }}>
+              {cloudOn ? `${queued} QUEUED` : 'CONNECT'}
+            </AppText>
+          </View>
+          <AppText variant="micro" style={{ letterSpacing: 0, lineHeight: 16 }}>
+            {workerAlive
+              ? 'Agents take work from the server queue. The phone can be closed; the autopilot checks every five minutes.'
+              : cloudOn
+                ? 'The queue is connected. Wake the worker in Providers and the agents continue without this phone.'
+                : 'Sign in on the Cloud screen to start the always-on company loop.'}
+          </AppText>
+          <NeonButton
+            label={cloudOn ? 'Open providers' : 'Connect cloud'}
+            icon={cloudOn ? 'key-outline' : 'cloud-outline'}
+            variant="ghost"
+            onPress={() => router.push(cloudOn ? '/providers' : '/cloud')}
+          />
+        </Panel>
+      </FadeInView>
+
+      <FadeInView delay={60} style={{ marginTop: spacing.xxl }}>
         <SectionHeader label="Core" />
         <AgentCard
           agent={nova}
-          activeMissions={openMissions.filter((mission) => mission.agentId === nova.id).length}
           busy={agentBusy(nova.id)}
           activity={agentActivity(nova.id)}
+          queued={workFor(nova.id).queued}
+          idleLabel={cloudOn ? 'Always on' : 'Ready'}
           onPress={() => router.push(`/agent/${nova.id}`)}
         />
       </FadeInView>
@@ -101,11 +126,10 @@ export default function AgentsScreen() {
             <AgentCard
               key={agent.id}
               agent={agent}
-              activeMissions={
-                openMissions.filter((mission) => mission.agentId === agent.id).length
-              }
               busy={agentBusy(agent.id)}
               activity={agentActivity(agent.id)}
+              queued={workFor(agent.id).queued}
+              idleLabel={cloudOn ? 'Always on' : 'Ready'}
               onPress={() => router.push(`/agent/${agent.id}`)}
             />
           ))}
@@ -212,8 +236,8 @@ export default function AgentsScreen() {
 
       <FadeInView delay={160}>
         <AppText variant="micro" style={{ marginTop: spacing.xl, lineHeight: 16 }}>
-          TAP AN AGENT TO CHAT WITH IT, ASSIGN WORK, READ ITS MEMORY OR DISABLE IT. WORKING MEANS A
-          MODEL CALL OR MISSION IS RUNNING RIGHT NOW. LEAD COUNTS COME FROM THE CLOUD REGISTER.
+          TAP AN AGENT TO CHAT WITH IT, READ ITS MEMORY OR DISABLE IT. “ALWAYS ON” MEANS THE SERVER
+          LOOP IS CONNECTED; “WORKING” MEANS A REAL CLOUD JOB OR CHAT CALL IS RUNNING NOW.
         </AppText>
       </FadeInView>
 

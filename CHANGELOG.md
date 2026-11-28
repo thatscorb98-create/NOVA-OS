@@ -2,6 +2,23 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.6.7] — 2026-11-28
+
+Thirteenth Android release (`versionCode` 13).
+
+### Changed
+
+- **Missions are gone.** The Missions tab, mission creation, mission detail, mission cards, project progress and the assignment/work tabs are removed. The app no longer asks the owner to create or assign work.
+- **Agents run from the always-on company loop.** Home is now a live operations board: worker health, queue depth, active cloud jobs, all seven agents with running or queued state, and the latest cloud events. The server queue is the source of truth for what is working.
+- **Agent detail is chat and memory.** The Work tab is replaced by an always-on role panel that shows the current cloud job and links to providers; direct chat and memory remain local.
+- **Projects hold context, not task progress.** Project cards show saved project memory instead of completed missions.
+- **Agent tools.** NOVA no longer exposes delegation or mission tools. It coordinates the cloud loop with workspace memory tools only.
+
+### Fixed
+
+- **Keyboard.** The chat, agent, core, memory, project and cloud forms resize for the Android
+  keyboard through `react-native-keyboard-controller`.
+
 ## [0.6.6] — 2026-11-28
 
 Twelfth Android release (`versionCode` 12).

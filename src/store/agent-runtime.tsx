@@ -185,21 +185,6 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
         .map((project) => `- ${project.name}: ${truncate(project.description, 110) || 'no description'}`)
         .join('\n');
 
-      const openMissions = state.missions
-        .filter((mission) => mission.status !== 'complete')
-        .slice(0, 8)
-        .map(
-          (mission) =>
-            `- ${mission.title} (${getAgent(mission.agentId).name}, ${mission.status})`,
-        )
-        .join('\n');
-
-      const completed = state.missions
-        .filter((mission) => mission.result)
-        .slice(0, 5)
-        .map((mission) => `- ${mission.title} → ${truncate(mission.result?.text ?? '', 150)}`)
-        .join('\n');
-
       const recalled = recallMemories({
         memories: state.memories,
         query,
@@ -225,8 +210,6 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
         `Your capabilities: ${agent.capabilities.join(', ')}.`,
         `Today is ${new Date().toISOString().slice(0, 10)}. The owner reads this on an Android phone, so keep answers compact and skip markdown tables.`,
         projects ? `Projects:\n${projects}` : 'No projects exist yet.',
-        openMissions ? `Open missions:\n${openMissions}` : 'There are no open missions.',
-        completed ? `Recent completed work:\n${completed}` : 'No work has been completed yet.',
         notes
           ? `Your persistent memory, recalled for this turn:\n${notes}\nUse it when relevant; do not recite it unless asked.`
           : 'Your persistent memory is empty. Save durable facts with save_memory.',
@@ -432,14 +415,6 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
 
         case 'list_workspace': {
           const workspace = {
-            missions: state.missions.slice(0, 20).map((mission) => ({
-              id: mission.id,
-              title: mission.title,
-              agent: mission.agentId,
-              status: mission.status,
-              objective: truncate(mission.objective, 240),
-              result: mission.result ? truncate(mission.result.text, 500) : null,
-            })),
             projects: state.projects.map((project) => ({
               id: project.id,
               name: project.name,
@@ -456,7 +431,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
               scope: memory.scope,
             })),
           };
-          steps.push(`Read the workspace (${state.missions.length} missions)`);
+          steps.push(`Read the workspace (${state.projects.length} projects)`);
           return JSON.stringify(workspace);
         }
 

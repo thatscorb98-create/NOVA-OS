@@ -4,32 +4,28 @@ A native Android AI-agent operating system, built with **React Native + Expo + T
 
 NOVA is the central intelligence. Around it sit six specialists: **ATLAS** (research & analysis), **FORGE** (engineering), **ECHO** (marketing & content), **STERLING** (business strategy), **RELAY** (operations) and **SENTINEL** (quality & safety).
 
-> **Current status: Phase Nine — audit and dry-run.**
-> Give NOVA a goal and it plans the work, delegates each task to a specialist, reviews what comes back, retries failures and writes a final report. Runs are gated by approvals and hard budgets, and memory from previous missions is recalled into every prompt. Nothing is scripted: with no API key the app says the core is offline instead of inventing an answer.
+> **Current status: Phase Nine — always-on company loop.**
+> NOVA runs the company from a server-side queue. It watches the business, chooses the next useful action, gives it to the right specialist and reports what actually came back. There is no mission to create or assign: the autopilot tick calls the queue every five minutes, so the agents keep working while the phone is closed. Direct chat, project context and memory stay available on the phone. Nothing is scripted: with no API key the app says the core is offline instead of inventing an answer.
 >
-> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit now checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. A Supabase project has been created, but its schema and functions have not been deployed, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered. No Stripe key is configured, so no Checkout Session has ever been created by this build.
+> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. A Supabase project has been created, but its schema and functions have not been deployed, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered. No Stripe key is configured, so no Checkout Session has ever been created by this build.
 
 ---
 
 ## What works today
 
-- Native Android app (Expo Router, six-tab navigation, dark futuristic UI).
+- Native Android app (Expo Router, five-tab navigation, dark futuristic UI).
 - **Seven agents**, each with its own role, system instructions, personality, temperature, tool set and memory.
-- **NOVA delegation**: NOVA calls a `delegate_task` tool; the chosen specialist runs with its own prompt and memory, the mission and result are stored, and NOVA reports back what actually happened.
-- **Agent management console** per agent: enable/disable switch, direct chat, assign-and-run task form, delivered work list and memory controls.
+- **Always-on operations board on Home**: worker health, queue depth, active cloud jobs, all seven agents with running or queued state, and the latest cloud events.
+- **Agent management console** per agent: enable/disable switch, direct chat, always-on cloud status and memory controls. No assignment form, no mission work tab.
 - **Persistent memory** in four scopes: global, project, agent and conversation.
   - Relevant memories are recalled into the prompt on every turn; pinned memories are always included.
   - Agents can save and search memory themselves with `save_memory` and `recall_memory`.
-  - Completed missions write agent memory (and project memory when the mission is linked to a project).
   - Every substantive chat exchange is recorded as a conversation memory.
 - **Memory screen**: search, filter by scope, add, edit, pin and delete anything that was saved.
-- **Mission execution**: NOVA plans a goal into up to five tasks, assigns each to the right specialist, reviews every deliverable, retries failures and produces a final report.
-- **Mission dashboard**: goal entry, approval queue, live task queue, progress bars and execution history.
-- **Approval gates**: approve the plan before any specialist runs, or stop on a blocked task and choose retry, accept or cancel.
-- **Hard budgets**: five tasks, two attempts per task, 24 model calls and an eight-minute run window per mission, with a 60-step loop cap.
-- **Mission detail** screen: plan and task states, per-task output, review verdicts, real tool/delegation steps, model, duration, report and re-run.
+- **Cloud queue**: the server worker claims real jobs, retries failures and checkpoints progress. The autopilot tick keeps it moving every five minutes from GitHub Actions.
+- **Provider setup**: AgentMail, Stripe and discovery keys live in Supabase secrets; the app only shows presence and controls the live gates.
 - **Core settings**: bring-your-own NVIDIA NIM key in the device keystore, model selector, live connection test.
-- **Local-first persistence** for missions, projects, conversations, memories, activity and settings; data survives restarts and older state is migrated forward.
+- **Local-first persistence** for projects, conversations, memories, activity and settings; data survives restarts and older state is migrated forward.
 
 ## Connect the model
 
@@ -48,7 +44,7 @@ Available models (verified live on the NIM endpoint, all with tool calling):
 | `nvidia/nemotron-3-ultra-550b-a55b` | Deep reasoning, slower |
 | `z-ai/glm-5.3-flash` | Fast general model |
 
-The free developer tier is rate limited to roughly 40 requests per minute. A delegation costs several requests: NOVA plans, the specialist works, NOVA summarises.
+The free developer tier is rate limited to roughly 40 requests per minute. A cloud cycle costs several requests: NOVA selects the action, the specialist works, the result is stored.
 
 ## How memory works
 
@@ -58,7 +54,7 @@ Memory is one local ledger (`MemoryRecord[]`), not a per-agent note pile. Each r
 | --- | --- |
 | `scope` | `global`, `project`, `agent` or `conversation` |
 | `kind` | `fact`, `preference`, `decision`, `summary` or `note` |
-| `source` | Who wrote it: you, an agent, NOVA, a mission or a chat |
+| `source` | Who wrote it: you, an agent, NOVA or a chat |
 | `agentId` / `projectId` | The agent or project the memory belongs to |
 | `pinned` | Always included in prompts when true |
 | `createdAt` / `updatedAt` | Real timestamps, shown in the UI |
@@ -69,45 +65,32 @@ Memory is one local ledger (`MemoryRecord[]`), not a per-agent note pile. Each r
 
 1. You, on the Memory screen or an agent's overview.
 2. Agents, through `save_memory` while working.
-3. The runtime, after a mission completes (agent memory, plus project memory when linked) and after each substantive chat exchange (conversation memory).
+3. The runtime, after each substantive chat exchange (conversation memory).
 
 Duplicate text in the same scope and owner refreshes the existing record instead of adding another. The ledger keeps 600 records and prunes the oldest **unpinned** ones, so pinned knowledge is never silently dropped. Deleting a project promotes its project memories to global rather than losing them.
 
 ### Storage
 
-Memory lives in **AsyncStorage on the phone**, the same durable store used for missions, projects and chat history. It is written on every change and survives closing the app, rebooting and reinstalling only if the OS keeps app data. It is not in-memory state and does not reset when the app closes.
+Memory lives in **AsyncStorage on the phone**, the same durable store used for projects and chat history. It is written on every change and survives closing the app, rebooting and reinstalling only if the OS keeps app data. It is not in-memory state and does not reset when the app closes.
 
 Cloud or GitHub-backed storage was deliberately not used: every option would need an account, an API key or a token shipped inside the app, which contradicts the no-secrets rule and would expose private memory to a third party. Recall is local, free and works offline. The cost is that memory is per-device — moving phones means exporting it, which is not implemented yet.
 
-## How mission execution works
+## How the always-on loop works
 
-A **planned mission** is NOVA coordinating specialists toward one goal.
+The cloud queue is the source of truth for what the company is doing.
 
-1. **Plan.** NOVA receives the goal, the linked project, the workspace and recalled memory, and must return strict JSON: up to five tasks, each with a title, a self-contained brief, one real specialist and dependencies on earlier tasks. The parser rejects unknown agents, NOVA itself, empty briefs and forward dependencies.
-2. **Approve.** With *Review plan first*, the mission stops at `awaiting_approval` and nothing runs until you approve. With *Auto-run* it continues immediately.
-3. **Delegate.** Each task whose dependencies are complete runs with that specialist's own instructions, temperature and recalled memory, plus the outputs of earlier tasks.
-4. **Review.** SENTINEL reviews the output against the brief and returns `pass` or `retry`. A retry adds the reviewer's notes to the brief and runs the task once more.
-5. **Escalate.** If a task still fails, or the run window expires, the mission stops in `awaiting_approval` with a decision: retry the task, accept the failure and continue, or cancel.
-6. **Report.** NOVA writes the final report from the real task outputs: outcome, delivered work, issues and next actions. The report, task outputs, reviews, call usage and the whole execution timeline are stored on the device.
+1. **Tick.** `nova-autopilot.yml` calls the Supabase scheduler every five minutes, and **Run now** on Home triggers the same cycle from the phone.
+2. **Choose.** NOVA reads company state and queues the next useful action: discovery, research, scoring, drafting, operations or a quality check.
+3. **Work.** The worker claims the job, runs the mapped specialist with its own instructions and memory, and records the result. Failures retry with checkpoints; jobs never disappear silently.
+4. **Report.** Home shows the active jobs, queue depth, worker health and the latest cloud events. The Agents screen shows which specialist is running or queued.
 
-### Limits
-
-| Limit | Value | Where |
-| --- | --- | --- |
-| Tasks per mission | 5 | `MISSION_LIMITS.maxTasks`, plan parser |
-| Attempts per task | 2 | task `maxAttempts`, retry loop |
-| Model calls per mission | 24 | checked before every call |
-| Run window | 8 minutes | checked between tasks, resumable |
-| Loop iterations | 60 | hard `for` bound, no `while(true)` |
-
-The call budget is persisted on the mission and incremented before every request, including planning, review and the report. When it is reached the mission stops and reports why — it cannot keep spending. There is no automatic replanning: a failed plan returns to `queued` so you decide whether to run it again.
+There is no mission record, no plan approval step and no user-assigned task. The loop is bounded by the server's spending and live gates, not by a phone screen being open.
 
 ## What is not implemented yet
 
 - Web browsing, file access and code execution tools for agents (they reason from model knowledge and stored memory).
 - Streaming replies; calls are non-streaming for reliability on mobile networks.
-- Parallel task execution: planned tasks run one at a time to keep costs and rate limits predictable.
-- Automatic replanning when a whole plan fails; you retry or start a new mission instead.
+- Parallel cloud jobs: the worker drains the queue in order so costs and provider rate limits stay predictable.
 - Multi-device memory sync. Phase 1 adds optional owner accounts and a cloud queue, but the local ledger is not mirrored automatically.
 - Live email and live payments. Both have their backend and screens, but they ship switched off and no provider key is configured in this environment, so nothing has been sent or charged. Stripe test-mode checkout is implemented; with no Stripe key, no Checkout Session has been created by this build and no webhook has been received.
 - Automatic production. Delivery tracking records the work and the link to it, but no tool generates the deliverable and nothing is sent to a customer automatically.
@@ -168,7 +151,7 @@ npx eas-cli@latest build --platform android --profile preview
 | --- | --- |
 | App name | NOVA OS |
 | Package | `com.novaos.app` |
-| Version / code | `0.6.6` / `12` (`versionCode` in `app.json`) |
+| Version / code | `0.6.7` / `13` (`versionCode` in `app.json`) |
 | Permissions | `INTERNET`, `VIBRATE` — nothing else is requested |
 | Icon | 512×512 (above every Android density bucket), plus adaptive foreground and monochrome layers on `#04050A` |
 | Splash | Generated mark on `#04050A`, 220 px wide, dark mode identical |
@@ -188,41 +171,37 @@ Bump `android.versionCode` in `app.json` before each new release you hand out; A
 ```
 src/
   app/                    Expo Router routes
-    (tabs)/               Home · Chat · Agents · Missions · Projects · System
-    agent/[id].tsx        Agent console (overview · work · chat)
-    mission/[id].tsx      Mission detail and stored result
+    (tabs)/               Home · Chat · Agents · Projects · System
+    agent/[id].tsx        Agent console (overview · chat)
     memory.tsx            Memory ledger: search, add, edit, pin, delete
     core.tsx              Model key, model choice, connection test
-    mission-new.tsx       Mission creation modal
     project-new.tsx       Project creation modal
   components/
     ui/                   AppText, Panel, Screen, NeonButton, Chip, FormField…
-    nova/                 NovaOrb, AgentCard, MissionCard, MessageBubble, Composer…
-    navigation/           NovaTabBar (custom six-module tab bar)
+    nova/                 NovaOrb, AgentCard, MessageBubble, Composer…
+    navigation/           NovaTabBar (custom five-module tab bar)
   data/agents.ts          Agent roster: prompts, personality, tools, temperature
   lib/model/
     client.ts             NVIDIA NIM OpenAI-compatible client + typed errors
     models.ts             Verified model allowlist
     secure-key.ts         Keystore-backed API key storage
-    tools.ts              Tool schemas (delegate, mission, memory, recall)
+    tools.ts              Tool schemas (workspace, memory, recall)
+  lib/agent-work.ts       Maps cloud job kinds to agents for live status
   lib/memory.ts           Tokenizer, relevance scoring, prompt formatting, search
-  lib/mission.ts          Plan parsing, task graph, progress and hard limits
   lib/storage.ts          AsyncStorage v4 state with v1/v2/v3 migration
   store/nova-store.tsx    Workspace state and the memory ledger
-  store/agent-runtime.tsx Model calls, tools, delegation, memory writes
+  store/agent-runtime.tsx Model calls, tools, memory writes
   types/nova.ts           Domain types
 ```
 
-## How a delegation works
+## How a chat works
 
-1. You message NOVA (or assign a task to an agent directly).
-2. NOVA receives its system prompt, workspace context and recalled memory, with the `delegate_task` tool available.
-3. The model returns a tool call naming a specialist and a task brief.
-4. The runtime creates a real mission, runs that specialist with its own instructions, memory and workspace access, and stores the output.
-5. The specialist's result returns to NOVA as a tool message; NOVA writes the final report.
-6. Mission, result, steps, conversation and memory are persisted on the device.
+1. You message NOVA or any specialist from Chat or its agent screen.
+2. The agent receives its system prompt, project context and recalled memory, with the workspace and memory tools available.
+3. The model returns a real answer or a local tool call; tool results are executed against the real workspace.
+4. The reply, tool steps and conversation memory are persisted on the device.
 
-Every step above is a real request. Failures (invalid key, rate limit, retired model, disabled agent) surface as explicit messages and never produce a fabricated result.
+Every step above is a real request. Failures (invalid key, rate limit, retired model, disabled agent) surface as explicit messages and never produce a fabricated result. Chat does not create assignments; continuous work belongs to the cloud queue.
 
 ## Security
 
@@ -230,7 +209,7 @@ Every step above is a real request. Failures (invalid key, rate limit, retired m
 - The key lives in the platform keystore and is used only for provider requests.
 - Memories and conversations stay on the phone; the only outbound data is the prompt sent to NVIDIA for the current turn.
 - Model output is advice, not verified fact.
-- **System → Reset local workspace** wipes missions, projects, conversations and memories (the stored key is kept until you remove it in Core settings).
+- **System → Reset local workspace** wipes projects, conversations and memories (the stored key is kept until you remove it in Core settings).
 
 ## Cloud foundation (Phase 1)
 

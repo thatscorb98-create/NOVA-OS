@@ -10,28 +10,32 @@ import type { Agent } from '@/types/nova';
 
 interface AgentCardProps {
   agent: Agent;
-  activeMissions?: number;
   onPress?: () => void;
   compact?: boolean;
-  /** True while this agent is thinking, chatting or running a mission. */
+  /** True while this agent is thinking in chat or running a cloud job. */
   busy?: boolean;
   /** Short description of the work in flight, shown instead of "Working". */
   activity?: string | null;
+  /** Cloud jobs waiting for this agent. */
+  queued?: number;
+  /** Shown when the agent has nothing in flight. */
+  idleLabel?: string;
 }
 
 export function AgentCard({
   agent,
-  activeMissions = 0,
   onPress,
   compact,
   busy = false,
   activity = null,
+  queued = 0,
+  idleLabel = 'Ready',
 }: AgentCardProps) {
   const workload = busy
     ? { label: activity ?? 'Working', color: agent.accent }
-    : activeMissions > 0
-      ? { label: `${activeMissions} active`, color: agent.accent }
-      : { label: 'Ready', color: colors.textDim };
+    : queued > 0
+      ? { label: `${queued} queued`, color: colors.cyan }
+      : { label: idleLabel, color: colors.textDim };
 
   return (
     <Panel onPress={onPress} accent={agent.accent} style={{ padding: spacing.lg }}>
