@@ -78,15 +78,13 @@ jobs:
               echo "Add them under Settings → Secrets and variables → Actions → Variables."
               exit 1
             fi
-            echo "::warning::Cloud configuration missing:$missing — building a local-only APK."
+            echo "::notice::No cloud defaults were baked in. Connect from the app after installing: Cloud → Open setup guide."
             : > .env
             echo "CLOUD_CONFIGURED=false" >> "$GITHUB_ENV"
             {
-              echo "### Cloud: not configured"
+              echo "### Cloud: connect in the app"
               echo ""
-              echo "APK built for local use only. Missing variables:$missing"
-              echo ""
-              echo "Add them under **Settings → Secrets and variables → Actions → Variables**, then re-run."
+              echo "No cloud defaults were baked into this APK. After installing, open **Cloud → Open setup guide** and follow the steps. Missing repository variables:$missing"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             umask 077
@@ -248,6 +246,7 @@ jobs:
       - name: Publish download link
         env:
           GH_TOKEN: ${{ github.token }}
+          CLOUD_DEFAULTS: ${{ vars.SUPABASE_URL != '' && vars.SUPABASE_ANON_KEY != '' }}
         run: |
           set +e
           APK=build-output/nova-os.apk
@@ -260,7 +259,7 @@ jobs:
           APP_VERSION=$(node -p "require('./app.json').expo.version")
           APP_VERSION_CODE=$(node -p "require('./app.json').expo.android.versionCode")
 
-          NOTES="Automated build of ${GITHUB_SHA::7}. Version ${APP_VERSION} (${APP_VERSION_CODE}). Cloud configured: ${CLOUD_CONFIGURED:-false}."
+          NOTES="Automated build of ${GITHUB_SHA::7}. Version ${APP_VERSION} (${APP_VERSION_CODE}). Cloud defaults: ${CLOUD_DEFAULTS:-false}."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$ZIP" --clobber >/dev/null 2>&1
@@ -296,7 +295,11 @@ jobs:
             echo "[Download nova-os.zip]($ZIP_URL) — the same APK inside, for browsers that truncate large direct downloads."
             echo ""
             echo "SHA-256: \`$SHA\`  "
-            echo "Cloud: **${CLOUD_CONFIGURED:-false}**  "
+            if [ "${CLOUD_DEFAULTS:-false}" = "true" ]; then
+              echo "Cloud: **defaults baked in**  "
+            else
+              echo "Cloud: **connect in the app → Cloud → Open setup guide**  "
+            fi
             echo "Build: \`${GITHUB_SHA::7}\`"
             echo ""
             echo "Installed and replaced successfully on an Android 14 x86_64 emulator."
