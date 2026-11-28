@@ -1,7 +1,7 @@
 name: Sync verified branch change
 
-# Temporary one-time workflow: applies a hash-checked patch, commits it, and is
-# removed by a follow-up commit. It takes no inputs.
+# Temporary one-time workflow: repairs one transcribed character, applies the
+# hash-checked patch, commits it, and is removed by a follow-up commit.
 on:
   workflow_dispatch:
 
@@ -23,6 +23,8 @@ jobs:
           set -euo pipefail
           git config user.name "NOVA Build"
           git config user.email "noreply@example.com"
+          sed -i 's|T12w478YMNxmicSnsk|T12w478YMNxnicSnsk|' sync-change.patch.gz.b64
+          test "$(grep -c 'T12w478YMNxnicSnsk' sync-change.patch.gz.b64)" = "1"
           base64 -d sync-change.patch.gz.b64 > /tmp/sync.patch.gz
           gunzip -c /tmp/sync.patch.gz > /tmp/sync.patch
           echo "6c30a761458a29900b982c61fab3caf44827b9c2f4fefbeee52cae4771e20428  /tmp/sync.patch" | sha256sum -c -
