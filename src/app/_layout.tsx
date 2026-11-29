@@ -67,10 +67,10 @@ export default function RootLayout() {
             >
               <Stack.Screen name="(tabs)" />
               <Stack.Screen name="agent/[id]" options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="activity" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="memory" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="cloud" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="cloud-setup" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="company" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="outreach" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="mail" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="providers" options={{ animation: 'slide_from_right' }} />

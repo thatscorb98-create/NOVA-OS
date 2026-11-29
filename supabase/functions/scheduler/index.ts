@@ -1,6 +1,11 @@
 import { resolveCaller } from '../_shared/auth.ts';
 import { fail, json, methodNotAllowed, preflight } from '../_shared/http.ts';
-import { loopUrgency, type LoopSnapshot } from '../_shared/loop-policy.ts';
+import {
+  loopUrgency,
+  pipelineUrgency,
+  type LoopSnapshot,
+  type PipelineSnapshot,
+} from '../_shared/loop-policy.ts';
 import { adminClient, SERVICE_VERSION } from '../_shared/supabase.ts';
 import { runQueue } from '../_shared/worker.ts';
 
@@ -20,6 +25,7 @@ import { runQueue } from '../_shared/worker.ts';
 
 const SWEEP_BUCKET_MS = 5 * 60 * 1000;
 const LOOP_BUCKET_MS = 60 * 1000;
+const INBOX_BUCKET_MS = 10 * 60 * 1000;
 
 const BACKOFF_MINUTES: Record<string, number> = {
   action: 1,
@@ -74,6 +80,21 @@ Deno.serve(async (req) => {
 
       if (owner.autonomy_mode === 'paused') continue;
 
+      // A reply is a live customer. Poll the inbox on its own cadence so a
+      // missing webhook cannot hide a reply; the job itself never sends.
+      const inboxBucket = Math.floor(Date.now() / INBOX_BUCKET_MS);
+      const { error: inboxError } = await admin.rpc('enqueue_agent_job', {
+        p_kind: 'closer.check_inbox',
+        p_payload: { scheduledBy: 'scheduler', bucket: inboxBucket },
+        p_idempotency_key: `check_inbox:${inboxBucket}`,
+        p_priority: 150,
+        p_owner_id: owner.owner_id,
+      });
+
+      if (inboxError) {
+        throw new Error(`Could not enqueue the inbox check for ${owner.owner_id}: ${inboxError.message}`);
+      }
+
       // One pending cycle at a time. A slow worker would otherwise let ticks pile
       // identical orchestration jobs on top of each other.
       const { data: inFlight, error: inFlightError } = await admin
@@ -99,14 +120,38 @@ Deno.serve(async (req) => {
       }
 
       const urgency = loopUrgency(snapshotData as LoopSnapshot);
-      if (!urgency.work) {
+
+      // Drafts the loop may send, and accepted quotes waiting for a payment
+      // link, are not in the Phase 8 snapshot. Read them only when the loop
+      // would otherwise stay asleep.
+      let work = urgency.work;
+      let urgent = urgency.urgent;
+
+      if (!work) {
+        const { data: pipelineData, error: pipelineError } = await admin.rpc(
+          'nova_pipeline_snapshot',
+          { p_owner_id: owner.owner_id },
+        );
+
+        if (pipelineError) {
+          throw new Error(
+            `Could not read the pipeline snapshot for ${owner.owner_id}: ${pipelineError.message}`,
+          );
+        }
+
+        const pipeline = pipelineUrgency(pipelineData as PipelineSnapshot);
+        work = pipeline.work;
+        urgent = pipeline.urgent;
+      }
+
+      if (!work) {
         idle += 1;
         continue;
       }
 
       // A recurring blocker or an empty discovery day must not write a row every
       // minute. Anything a customer is waiting on is urgent and ignores this.
-      if (!urgency.urgent) {
+      if (!urgent) {
         const { data: lastCycle, error: lastError } = await admin
           .from('company_cycles')
           .select('status, created_at')

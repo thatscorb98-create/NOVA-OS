@@ -34,6 +34,7 @@ Last updated 2026-11-28.
 | 7 — Delivery and retention | Done; private links, delivery email, revision re-production, receipt/review/recurring retention, customer revisions from the link, revocation and history | `docs/phase-7-delivery.md` |
 | 8 — Autonomous company loop | Done; scheduler-driven `nova.orchestrate`, one gated action per cycle, company-cycle checkpoints and the AI spending cap | `docs/phase-8-autonomy.md` |
 | 9 — Audit and dry-run | **Started; dry-run audit built and verified locally. In-app Supabase setup added. Controlled live run still blocked: the project's schema/functions are not deployed and search, email and Stripe keys are missing.** | `docs/phase-9-audit.md` |
+| 13 — Reply inbox polling and weekly send limit (feature batch) | Done; `closer.check_inbox` records replies through the webhook's own function and a rolling seven-day email cap is enforced by the send gate. `deno test` 16/16 and `tsc` pass; the inbox read has not been called against a live inbox. | `docs/phase-13-inbox-loop-and-weekly-cap.md` |
 
 Update this table when a phase completes. A phase is done only when its
 checks were actually executed and its evidence page exists.

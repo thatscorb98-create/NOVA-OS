@@ -12,6 +12,7 @@ import type {
   CloudDeliveryLink,
   CloudDiscoveryRun,
   CloudEmailAccount,
+  CloudEmailAllowance,
   CloudEvent,
   CloudExpense,
   CloudFinanceSummary,
@@ -20,6 +21,7 @@ import type {
   CloudJob,
   CloudLead,
   CloudLoopSnapshot,
+  CloudMetrics,
   CloudOrder,
   CloudProductionFile,
   CloudProductionJob,
@@ -68,7 +70,9 @@ export async function loadHealth(client: SupabaseClient): Promise<CloudHealth | 
 export async function loadJobs(client: SupabaseClient, limit = 12): Promise<CloudJob[]> {
   const { data, error } = await client
     .from('agent_jobs')
-    .select('id, kind, status, attempts, max_attempts, created_at, finished_at, last_error')
+    .select(
+      'id, kind, status, attempts, max_attempts, created_at, finished_at, last_error, payload, result',
+    )
     .order('created_at', { ascending: false })
     .limit(limit);
 
@@ -76,10 +80,10 @@ export async function loadJobs(client: SupabaseClient, limit = 12): Promise<Clou
   return (data ?? []) as CloudJob[];
 }
 
-export async function loadEvents(client: SupabaseClient, limit = 12): Promise<CloudEvent[]> {
+export async function loadEvents(client: SupabaseClient, limit = 60): Promise<CloudEvent[]> {
   const { data, error } = await client
     .from('agent_events')
-    .select('id, kind, level, message, created_at')
+    .select('id, kind, level, message, created_at, job_id, agent_id, data')
     .order('created_at', { ascending: false })
     .limit(limit);
 
@@ -224,7 +228,7 @@ export async function loadLeads(client: SupabaseClient, limit = 30): Promise<Clo
   const { data, error } = await client
     .from('leads')
     .select(
-      'id, business_name, website, domain, industry, location, status, score, research_confidence, recommended_service, recommended_service_key, score_breakdown, discovered_at, qualified_at',
+      'id, business_name, website, domain, industry, location, status, score, research_confidence, recommended_service, recommended_service_key, score_breakdown, signals, discovered_by_job_id, verified, verification, verification_reason, discovered_at, qualified_at',
     )
     .order('discovered_at', { ascending: false })
     .limit(limit);
@@ -281,10 +285,15 @@ export async function updateCompanySettings(
     production_enabled: boolean;
     payments_live: boolean;
     stripe_live_mode: boolean;
+    auto_send_outreach: boolean;
     daily_lead_cap: number;
+    daily_email_cap: number;
+    weekly_email_cap: number;
     score_threshold: number;
     industries: string[];
     geography: string[];
+    lead_criteria: string[];
+    discovery_query: string | null;
   }>,
 ): Promise<void> {
   const ownerId = await currentOwnerId(client);
@@ -313,6 +322,153 @@ export async function enqueueDiscovery(
 
   const job = data as { id?: string } | null;
   return job?.id ?? null;
+}
+
+/**
+ * Turn "add N leads" into queued work.
+ *
+ * One discovery run keeps at most 20 businesses, because that is the page the
+ * search provider returns, so a larger request needs several runs. Repeating
+ * the same query would only return the same results and the dedupe index would
+ * skip them, so every run gets its own real query: the owner's search with a
+ * different term, or a different industry/area combination.
+ *
+ * Nothing here invents a business. When the provider is missing or empty the
+ * run records that, and the register stays as it was.
+ */
+const LEAD_REQUEST_PAGE = 20;
+const LEAD_REQUEST_MAX = 200;
+const QUERY_TERMS = [
+  '',
+  'contact',
+  'website',
+  'phone',
+  'reviews',
+  'services',
+  'opening hours',
+  'prices',
+  'directions',
+  'near me',
+];
+
+export function leadRequestQueries(input: {
+  count: number;
+  query?: string;
+  industries: string[];
+  geography: string[];
+}): string[] {
+  const count = Math.max(1, Math.min(LEAD_REQUEST_MAX, Math.trunc(input.count) || 1));
+  const runs = Math.max(1, Math.min(QUERY_TERMS.length, Math.ceil(count / LEAD_REQUEST_PAGE)));
+  const base = input.query?.trim() ?? '';
+  const industries = input.industries.filter(Boolean);
+  const places = input.geography.filter(Boolean);
+
+  const combos: string[] = [];
+  for (const industry of industries.length ? industries : ['small business']) {
+    for (const place of places.length ? places : ['']) {
+      combos.push(`${industry} ${place} contact website`.replace(/\s+/g, ' ').trim());
+    }
+  }
+
+  const queries: string[] = [];
+  for (let index = 0; index < runs; index += 1) {
+    const seed = base || combos[index % combos.length];
+    const term = QUERY_TERMS[index];
+    queries.push(term ? `${seed} ${term}` : seed);
+  }
+
+  return queries;
+}
+
+export interface LeadRequestResult {
+  queued: number;
+  cap: number;
+  runs: string[];
+  resumed: boolean;
+  leadsToday: number;
+  perRun: number;
+}
+
+/**
+ * Arm discovery, set the daily cap to the requested number and queue one
+ * discovery run per 20 leads. The cap and the switch are written first: a run
+ * refuses to search while discovery is off, and it stops at the cap.
+ */
+export async function requestLeads(
+  client: SupabaseClient,
+  input: { count: number; query?: string },
+): Promise<LeadRequestResult> {
+  const ownerId = await currentOwnerId(client);
+
+  const { data, error } = await client
+    .from('business_settings')
+    .select('industries, geography, autonomy_mode')
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('No company settings exist yet. Create them in Cloud → Company first.');
+
+  const settings = data as {
+    industries: string[] | null;
+    geography: string[] | null;
+    autonomy_mode: string | null;
+  };
+
+  const count = Math.max(1, Math.min(LEAD_REQUEST_MAX, Math.trunc(input.count) || 1));
+  const runs = leadRequestQueries({
+    count,
+    query: input.query,
+    industries: settings.industries ?? [],
+    geography: settings.geography ?? [],
+  });
+
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+
+  const { count: todayCount, error: countError } = await client
+    .from('leads')
+    .select('id', { count: 'exact', head: true })
+    .gte('discovered_at', startOfDay.toISOString());
+
+  if (countError) throw new Error(describeCloudError(countError));
+
+  const resumed = settings.autonomy_mode === 'paused';
+  const patch: Record<string, unknown> = { discovery_enabled: true, daily_lead_cap: count };
+  if (resumed) patch.autonomy_mode = 'intelligence';
+
+  const { error: updateError } = await client
+    .from('business_settings')
+    .update(patch)
+    .eq('owner_id', ownerId);
+
+  if (updateError) throw new Error(describeCloudError(updateError));
+
+  const bucket = Date.now();
+  let queued = 0;
+
+  for (let index = 0; index < runs.length; index += 1) {
+    const { data: job, error: jobError } = await client.rpc('enqueue_agent_job', {
+      p_kind: 'atlas.discover',
+      p_payload: { query: runs[index], limit: LEAD_REQUEST_PAGE, requestedBy: 'owner' },
+      p_idempotency_key: `leadrequest:${bucket}:${index}`,
+      p_priority: 100 - index,
+    });
+
+    if (jobError) throw new Error(describeCloudError(jobError));
+
+    const row = (Array.isArray(job) ? job[0] : job) as { id?: string } | null;
+    if (row?.id) queued += 1;
+  }
+
+  return {
+    queued,
+    cap: count,
+    runs,
+    resumed,
+    leadsToday: todayCount ?? 0,
+    perRun: LEAD_REQUEST_PAGE,
+  };
 }
 
 /* -------------------------------------------------------------- Phase 3 */
@@ -446,6 +602,32 @@ export async function createReplyDraft(
 }
 
 /** Queue an approved message for the worker. The send gates are re-checked there. */
+/** Daily and rolling seven-day send allowance, read from the database function. */
+export async function loadEmailAllowance(client: SupabaseClient): Promise<CloudEmailAllowance> {
+  const ownerId = await currentOwnerId(client);
+  const { data, error } = await client.rpc('email_send_allowance', { p_owner_id: ownerId });
+  if (error) throw new Error(describeCloudError(error));
+  return data as CloudEmailAllowance;
+}
+
+/**
+ * Ask the worker to read the inbox now. Bucketed to ten minutes, so repeated
+ * taps cannot pile up identical jobs; the scheduler queues the same job anyway.
+ */
+export async function enqueueInboxCheck(client: SupabaseClient): Promise<string | null> {
+  const bucket = Math.floor(Date.now() / (10 * 60_000));
+
+  const { data, error } = await client.rpc('enqueue_agent_job', {
+    p_kind: 'closer.check_inbox',
+    p_payload: { requestedBy: 'app', bucket },
+    p_idempotency_key: `check_inbox:${bucket}`,
+    p_priority: 150,
+  });
+
+  if (error) throw new Error(describeCloudError(error));
+  return (data as string) ?? null;
+}
+
 export async function enqueueSendEmail(
   client: SupabaseClient,
   messageId: string,
@@ -1010,6 +1192,13 @@ export async function loadCompanyCycles(
 
   if (error) throw new Error(describeCloudError(error));
   return (data ?? []) as CloudCompanyCycle[];
+}
+
+export async function loadConversionMetrics(client: SupabaseClient): Promise<CloudMetrics> {
+  const { data, error } = await client.rpc('nova_conversion_metrics', { p_owner_id: null });
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('The conversion metrics were empty.');
+  return data as CloudMetrics;
 }
 
 export async function loadLoopSnapshot(client: SupabaseClient): Promise<CloudLoopSnapshot> {
