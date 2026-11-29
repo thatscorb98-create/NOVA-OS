@@ -7,10 +7,6 @@ name: Build APK from bundle
 on:
   workflow_dispatch:
     inputs:
-      source_branch:
-        description: 'Branch stored inside the bundle'
-        required: true
-        default: 'nova/cloud-foundation'
       target_branch:
         description: 'Branch to receive the commits (best effort)'
         required: true
@@ -37,13 +33,13 @@ jobs:
           cat .sync/part-1.b64 .sync/part-2.b64 .sync/part-3.b64 .sync/part-4.b64 | base64 -d > "$RUNNER_TEMP/sync.bundle"
           sha256sum "$RUNNER_TEMP/sync.bundle"
           git bundle verify "$RUNNER_TEMP/sync.bundle"
-          git fetch "$RUNNER_TEMP/sync.bundle" "refs/heads/*:refs/remotes/sync/*"
-          SHA=$(git rev-parse "refs/remotes/sync/${{ inputs.source_branch }}")
+          git fetch "$RUNNER_TEMP/sync.bundle" "HEAD:refs/remotes/sync/imported"
+          SHA=$(git rev-parse refs/remotes/sync/imported)
           echo "SOURCE_SHA=$SHA" >> "$GITHUB_ENV"
           echo "SOURCE_SHORT=${SHA::7}" >> "$GITHUB_ENV"
           git checkout -f "$SHA"
           git log -1 --oneline
-          node -p "'Version ' + require('./app.json').expo.version + ' (' + require('./app.json').expo.android.versionCode + ')'" | tee "$RUNNER_TEMP/version.txt"
+          node -p "'Version ' + require('./app.json').expo.version + ' (' + require('./app.json').expo.android.versionCode + ')'"
 
       - name: Push the source branch
         continue-on-error: true
@@ -167,7 +163,7 @@ jobs:
           SHA=$(cut -d' ' -f1 build-output/sha256.txt | head -1)
           VERSION=$(node -p "require('./app.json').expo.version")
           CODE=$(node -p "require('./app.json').expo.android.versionCode")
-          NOTES="Built from ${SOURCE_SHORT}. Version ${VERSION} (${CODE}). Signed and signature-verified; install test not run for this build."
+          NOTES="Built from ${SOURCE_SHORT}. Version ${VERSION} (${CODE}). Signed and signature-verified; emulator install test not run for this build."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$ZIP" --clobber >/dev/null 2>&1
             gh release edit "$TAG" --notes "$NOTES" >/dev/null 2>&1
