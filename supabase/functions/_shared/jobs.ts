@@ -5,10 +5,13 @@ import {
   closerDraftReply,
   echoDraftEmail,
   echoDraftFollowUp,
+  relayAutoSend,
   relaySendEmail,
 } from './handlers/outreach.ts';
+import { relaySendCheckout } from './handlers/checkout.ts';
 import { relayCreatePaymentIntent, relayRecordPayment } from './handlers/quotes.ts';
 import { forgeProduce, sentinelQa } from './handlers/production.ts';
+import { sentinelVerifyLead } from './handlers/verification.ts';
 import { relaySendDelivery } from './handlers/delivery.ts';
 import { novaOrchestrate, relayPlanRetention } from './handlers/orchestrator.ts';
 import { auditRun } from './handlers/audit.ts';
@@ -80,9 +83,12 @@ export const HANDLERS: Record<string, JobHandler> = {
   'echo.draft_follow_up': echoDraftFollowUp,
   'closer.draft_reply': closerDraftReply,
   'relay.send_email': relaySendEmail,
+  'relay.auto_send': relayAutoSend,
+  'relay.send_checkout': relaySendCheckout,
   'relay.create_payment_intent': relayCreatePaymentIntent,
   'relay.record_payment': relayRecordPayment,
   'forge.produce': forgeProduce,
+  'sentinel.verify_lead': sentinelVerifyLead,
   'sentinel.qa': sentinelQa,
   'relay.send_delivery': relaySendDelivery,
   'nova.orchestrate': novaOrchestrate,

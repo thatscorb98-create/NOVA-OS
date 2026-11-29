@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 
+import { AppMenu } from '@/components/navigation/AppMenu';
 import { AppText } from '@/components/ui/AppText';
 import { colors, radius, spacing } from '@/theme';
 import type { IconName } from '@/types/nova';
@@ -19,15 +20,17 @@ const TAB_META: Record<string, TabMeta> = {
   index: { label: 'Home', icon: 'grid-outline', activeIcon: 'grid' },
   chat: { label: 'Chat', icon: 'sparkles-outline', activeIcon: 'sparkles' },
   agents: { label: 'Agents', icon: 'people-outline', activeIcon: 'people' },
-  projects: { label: 'Projects', icon: 'layers-outline', activeIcon: 'layers' },
+  company: { label: 'Company', icon: 'briefcase-outline', activeIcon: 'briefcase' },
   system: { label: 'System', icon: 'settings-outline', activeIcon: 'settings' },
 };
 
 /** Custom bottom navigation: five modules on one continuous command surface. */
 export function NovaTabBar({ state, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const [menuOpen, setMenuOpen] = React.useState(false);
 
   return (
+    <>
     <View
       style={{
         flexDirection: 'row',
@@ -94,6 +97,34 @@ export function NovaTabBar({ state, navigateToTab }: BottomTabBarProps) {
           </Pressable>
         );
       })}
+
+      <Pressable
+        onPress={() => {
+          Haptics.selectionAsync().catch(() => {});
+          setMenuOpen(true);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Open the app menu"
+        style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: spacing.xs }}
+      >
+        <View
+          style={{
+            width: 36,
+            height: 24,
+            borderRadius: radius.pill,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name="menu-outline" size={17} color={colors.cyan} />
+        </View>
+        <AppText variant="micro" style={{ fontSize: 9, letterSpacing: 0.4, color: colors.cyan }}>
+          Menu
+        </AppText>
+      </Pressable>
     </View>
+
+    <AppMenu visible={menuOpen} onClose={() => setMenuOpen(false)} />
+    </>
   );
 }

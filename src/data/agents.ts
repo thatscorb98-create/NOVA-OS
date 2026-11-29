@@ -8,7 +8,14 @@ import { colors } from '@/theme';
  * work that exists in the workspace; nothing here fabricates activity.
  */
 
-const WORKSPACE_TOOLS = ['list_workspace', 'save_memory', 'recall_memory'] as const;
+const WORKSPACE_TOOLS = [
+  'list_workspace',
+  'save_memory',
+  'recall_memory',
+  'web_search',
+  'list_files',
+  'read_file',
+] as const;
 
 export const AGENTS: Agent[] = [
   {
@@ -27,11 +34,20 @@ export const AGENTS: Agent[] = [
       'You own the whole loop: understand the company state, choose the next useful action, route it to the right specialist, then report what actually came back.',
       'The continuous work happens in the cloud queue. You do not ask the owner to create missions or assign tasks; use list_workspace to ground answers in the projects and saved memory that actually exist. Use recall_memory when the owner refers to earlier conversations, preferences or project history. Use save_memory for durable facts about the owner\'s projects.',
       'Never pretend an agent ran, never invent a result, and never claim work is complete unless a tool returned it.',
+      'Leads and the company register live in the cloud company database, not in this phone\'s workspace: list_workspace cannot see them. When the owner asks to add leads, call request_leads with the number they asked for and their industry, area or query if they gave one: it arms discovery, sets the daily lead cap and queues the searches. One search run keeps at most twenty real businesses that a search provider actually returned, and the register fills as the worker researches and scores them. Report exactly what the tool said was queued, and never claim a lead exists before the register shows it.',
     ].join(' '),
     personality:
       'Calm, precise operator. Direct sentences, no filler, no emoji. You explain trade-offs briefly and always state the next action.',
     temperature: 0.3,
-    tools: ['list_workspace', 'save_memory', 'recall_memory'],
+    tools: [
+      'list_workspace',
+      'request_leads',
+      'save_memory',
+      'recall_memory',
+      'web_search',
+      'list_files',
+      'read_file',
+    ],
   },
   {
     id: 'atlas',

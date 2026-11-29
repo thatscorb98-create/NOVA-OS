@@ -1,6 +1,8 @@
 import { buildDraft, sendBlockedReason } from '../compliance.ts';
 import type { JobContext, JobHandler } from '../jobs.ts';
+import { OUTREACH_MODES } from '../loop-policy.ts';
 import { emailProviderStatus, ProviderNotConfigured, sendEmail } from '../providers/agentmail.ts';
+import { quoteLinkUrl, signQuoteToken } from '../quote-link.ts';
 
 /**
  * Phase 3 handlers.
@@ -18,6 +20,7 @@ interface SettingsRow {
   email_enabled: boolean;
   daily_email_cap: number;
   company_name: string;
+  auto_send_outreach: boolean;
 }
 
 interface LeadRow {
@@ -54,7 +57,7 @@ interface FollowUpRow {
 async function loadSettings(ctx: JobContext): Promise<SettingsRow> {
   const { data, error } = await ctx.admin
     .from('business_settings')
-    .select('autonomy_mode, email_enabled, daily_email_cap, company_name')
+    .select('autonomy_mode, email_enabled, daily_email_cap, company_name, auto_send_outreach')
     .eq('owner_id', ctx.job.owner_id)
     .maybeSingle();
 
@@ -62,6 +65,168 @@ async function loadSettings(ctx: JobContext): Promise<SettingsRow> {
   if (!data) throw new Error('No business settings exist for this owner yet.');
 
   return data as SettingsRow;
+}
+
+/**
+ * Hand a freshly written draft to the auto-send step when the owner armed it.
+ *
+ * This only queues the draft. `relay.auto_send` re-reads the switch and every
+ * send gate before it approves or sends anything, so turning the switch off
+ * between the two jobs still stops the mail.
+ */
+async function chainAutoSend(
+  ctx: JobContext,
+  settings: SettingsRow,
+  messageId: string,
+): Promise<void> {
+  if (!settings.auto_send_outreach) return;
+  if (!settings.email_enabled) return;
+  if (!OUTREACH_MODES.has(settings.autonomy_mode)) return;
+
+  const { error } = await ctx.admin.rpc('enqueue_agent_job', {
+    p_kind: 'relay.auto_send',
+    p_payload: { messageId },
+    p_idempotency_key: `auto:${messageId}`,
+    p_priority: 72,
+    p_owner_id: ctx.job.owner_id,
+  });
+
+  if (error) {
+    await ctx.log(
+      'warn',
+      `The draft was written but could not be queued for auto-send: ${error.message}`,
+      { messageId },
+    );
+  }
+}
+
+function money(cents: number): string {
+  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
+}
+
+interface PreparedOffer {
+  quoteId: string;
+  url: string;
+  serviceName: string;
+  amountCents: number;
+  deliveryDays: number;
+}
+
+/**
+ * Put the offer in writing for a lead that replied with interest.
+ *
+ * The amount comes from the owner's catalog, never from the reply text and never
+ * from a model. If the recommended service has no price, no quote is written and
+ * the reply says so instead of inventing a figure.
+ */
+async function prepareOffer(
+  ctx: JobContext,
+  ownerId: string,
+  leadId: string,
+  businessName: string,
+): Promise<{ offer: PreparedOffer | null; reason: string | null }> {
+  const { data: lead, error: leadError } = await ctx.admin
+    .from('leads')
+    .select('id, business_name, recommended_service_key')
+    .eq('id', leadId)
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+
+  if (leadError) throw new Error(`Could not load the lead for the offer: ${leadError.message}`);
+  if (!lead) return { offer: null, reason: 'the lead no longer exists' };
+
+  const serviceKey = (lead.recommended_service_key as string | null) ?? null;
+  if (!serviceKey) {
+    return { offer: null, reason: 'no priced service is recommended for this lead' };
+  }
+
+  const { data: service, error: serviceError } = await ctx.admin
+    .from('service_catalog')
+    .select('key, name, description, price_cents, delivery_days, enabled')
+    .eq('owner_id', ownerId)
+    .eq('key', serviceKey)
+    .maybeSingle();
+
+  if (serviceError) throw new Error(`Could not read the catalog: ${serviceError.message}`);
+  if (!service?.enabled) return { offer: null, reason: 'the recommended service is not enabled' };
+
+  const price = service.price_cents as number | null;
+  if (price === null || price <= 0) {
+    return {
+      offer: null,
+      reason: `${service.name as string} has no fixed price, so no figure was written`,
+    };
+  }
+
+  const deliveryDays = Math.max(1, Math.min(90, Number(service.delivery_days ?? 7)));
+  const expiresAt = new Date(Date.now() + 14 * 86_400_000);
+
+  // Reuse an open offer for this lead instead of creating a second one.
+  const { data: openQuote } = await ctx.admin
+    .from('quotes')
+    .select('id, title, amount_cents, delivery_days, expires_at')
+    .eq('owner_id', ownerId)
+    .eq('lead_id', leadId)
+    .in('status', ['sent', 'accepted'])
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const reusable =
+    openQuote && (!openQuote.expires_at || Date.parse(String(openQuote.expires_at)) > Date.now())
+      ? openQuote
+      : null;
+
+  let quoteId = (reusable?.id as string | undefined) ?? '';
+  const amountCents = Number(reusable?.amount_cents ?? price);
+  const days = Number(reusable?.delivery_days ?? deliveryDays);
+  const title = String(
+    reusable?.title ?? `${service.name as string} for ${businessName || 'your business'}`,
+  ).slice(0, 160);
+
+  if (!quoteId) {
+    const { data: created, error: insertError } = await ctx.admin
+      .from('quotes')
+      .insert({
+        owner_id: ownerId,
+        lead_id: leadId,
+        service_key: serviceKey,
+        title,
+        scope: String(service.description ?? '').slice(0, 2000),
+        deliverables: '',
+        terms: '',
+        amount_cents: amountCents,
+        currency: 'usd',
+        delivery_days: days,
+        expires_at: expiresAt.toISOString(),
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+      })
+      .select('id')
+      .single();
+
+    if (insertError || !created?.id) {
+      return {
+        offer: null,
+        reason: `the offer could not be stored: ${insertError?.message ?? 'no row returned'}`,
+      };
+    }
+    quoteId = created.id as string;
+  }
+
+  const linkExpiry = reusable?.expires_at ? new Date(String(reusable.expires_at)) : expiresAt;
+  const token = await signQuoteToken(quoteId, linkExpiry);
+
+  return {
+    offer: {
+      quoteId,
+      url: quoteLinkUrl(token),
+      serviceName: service.name as string,
+      amountCents,
+      deliveryDays: days,
+    },
+    reason: null,
+  };
 }
 
 function reasonsFrom(breakdown: Record<string, unknown> | null): string[] {
@@ -215,9 +380,12 @@ export const echoDraftEmail: JobHandler = async (ctx: JobContext) => {
     throw new Error(`Could not store the draft: ${insertError.message}`);
   }
 
+  await chainAutoSend(ctx, settings, inserted.id);
+
   await ctx.log('info', `Draft prepared for ${row.business_name} (not sent).`, {
     leadId,
     messageId: inserted.id,
+    autoQueued: settings.auto_send_outreach,
   });
 
   return { messageId: inserted.id, subject: inserted.subject, status: 'draft', sent: false };
@@ -392,10 +560,13 @@ export const echoDraftFollowUp: JobHandler = async (ctx: JobContext) => {
     p_draft_message_id: inserted.id,
   });
 
+  await chainAutoSend(ctx, settings, inserted.id);
+
   await ctx.log('info', `Follow-up draft prepared for ${original.to_email} (not sent).`, {
     followUpId,
     messageId: inserted.id,
     kind: followUp.kind,
+    autoQueued: settings.auto_send_outreach,
   });
 
   return { followUpId, messageId: inserted.id, kind: followUp.kind, status: 'draft', sent: false };
@@ -499,19 +670,54 @@ export const closerDraftReply: JobHandler = async (ctx: JobContext) => {
   const greeting = first && first.length >= 2 ? first : 'there';
   const intent = event.intent ?? 'other';
 
+  // A buying signal gets the offer in writing, with a signed acceptance link.
+  // A question or a "not now" does not: nothing is promised that was not asked
+  // for, and no price is invented.
+  const wantsOffer = intent === 'interested' || intent === 'question';
+  const prepared =
+    wantsOffer && original.lead_id
+      ? await prepareOffer(ctx, ownerId, original.lead_id, businessName)
+      : { offer: null, reason: wantsOffer ? 'the reply is not attached to a lead' : null };
+
+  const offer = (prepared as { offer: PreparedOffer | null }).offer;
+
   const intentLine =
     intent === 'not_interested'
       ? 'Thanks for letting me know. I will close the loop and will not follow up again.'
-      : intent === 'interested' || intent === 'question'
+      : offer
         ? businessName
-          ? `Thanks for getting back to me about ${businessName}. I can set out the scope, price and timing in writing so you can decide without pressure. What is the best way to reach you?`
-          : 'Thanks for getting back to me. I can set out the scope, price and timing in writing so you can decide without pressure. What is the best way to reach you?'
-        : 'Thanks for the reply. Tell me what you need and I will answer directly.';
+          ? `Thanks for getting back to me about ${businessName}. Here it is in writing, so you can decide without pressure.`
+          : 'Thanks for getting back to me. Here it is in writing, so you can decide without pressure.'
+        : intent === 'interested' || intent === 'question'
+          ? businessName
+            ? `Thanks for getting back to me about ${businessName}. I can set out the scope, price and timing in writing so you can decide without pressure. What is the best way to reach you?`
+            : 'Thanks for getting back to me. I can set out the scope, price and timing in writing so you can decide without pressure. What is the best way to reach you?'
+          : 'Thanks for the reply. Tell me what you need and I will answer directly.';
+
+  const offerLines = offer
+    ? [
+        '',
+        `${offer.serviceName} for ${businessName || 'your business'} — ${money(offer.amountCents)}, delivered in about ${offer.deliveryDays} days from acceptance.`,
+        '',
+        'Read it and accept it here:',
+        offer.url,
+        '',
+        'Accepting records your agreement to the scope and price. Nothing is charged on that page: a secure Stripe payment link follows, and the work starts once Stripe confirms the payment.',
+      ]
+    : wantsOffer
+      ? [
+          '',
+          `I do not have a fixed price for that yet${
+            prepared.reason ? ` (${prepared.reason})` : ''
+          }, so rather than guess at one: tell me what matters most and I will send a written price before anything starts.`,
+        ]
+      : [];
 
   const body = [
     `Hi ${greeting},`,
     '',
     intentLine,
+    ...offerLines,
     '',
     'Thanks,',
     settings.company_name,
@@ -545,13 +751,44 @@ export const closerDraftReply: JobHandler = async (ctx: JobContext) => {
     throw new Error(`Could not store the reply draft: ${insertError.message}`);
   }
 
+  if (offer && original.lead_id) {
+    const { error: dealError } = await ctx.admin
+      .from('deals')
+      .update({
+        stage: 'offer_prepared',
+        price_cents: offer.amountCents,
+        next_action: 'Offer sent with the acceptance link. Wait for the customer to accept.',
+      })
+      .eq('owner_id', ownerId)
+      .eq('lead_id', original.lead_id)
+      .not('stage', 'in', '(won,lost,do_not_contact)');
+
+    if (dealError) {
+      await ctx.log('warn', `The offer was written but the deal was not moved: ${dealError.message}`, {
+        quoteId: offer.quoteId,
+      });
+    }
+  }
+
+  await chainAutoSend(ctx, settings, inserted.id);
+
   await ctx.log('info', `CLOSER prepared a reply for ${original.to_email} (not sent).`, {
     eventId,
     messageId: inserted.id,
     intent,
+    quoteId: offer?.quoteId ?? null,
+    offerReason: prepared.reason,
+    autoQueued: settings.auto_send_outreach,
   });
 
-  return { eventId, messageId: inserted.id, intent, status: 'draft', sent: false };
+  return {
+    eventId,
+    messageId: inserted.id,
+    intent,
+    status: 'draft',
+    sent: false,
+    quoteId: offer?.quoteId ?? null,
+  };
 };
 
 export const relaySendEmail: JobHandler = async (ctx: JobContext) => {
@@ -681,4 +918,60 @@ export const relaySendEmail: JobHandler = async (ctx: JobContext) => {
     await ctx.log('error', `Send failed: ${reason}`, { messageId });
     throw error;
   }
+};
+
+/**
+ * Approve and send one draft the loop wrote.
+ *
+ * The switch, the mode, the email toggle, the daily cap, suppression and the
+ * verified sender are all re-checked here, in the same order a manual send goes
+ * through. Turning auto-send off stops the next draft even if it is already
+ * queued, because this handler reads the switch itself.
+ */
+export const relayAutoSend: JobHandler = async (ctx: JobContext) => {
+  const ownerId = ctx.job.owner_id;
+  const messageId = typeof ctx.job.payload.messageId === 'string' ? ctx.job.payload.messageId : '';
+  if (!messageId) throw new Error('relay.auto_send needs a messageId.');
+
+  const settings = await loadSettings(ctx);
+
+  if (!settings.auto_send_outreach) return { skipped: true, reason: 'auto_send_off' };
+  if (!settings.email_enabled) return { skipped: true, reason: 'email_off' };
+  if (!OUTREACH_MODES.has(settings.autonomy_mode)) {
+    return { skipped: true, reason: 'mode_too_low', mode: settings.autonomy_mode };
+  }
+
+  const { data: message, error } = await ctx.admin
+    .from('outreach_messages')
+    .select('id, status')
+    .eq('id', messageId)
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+
+  if (error) throw new Error(`Could not load the draft: ${error.message}`);
+  if (!message) throw new Error('That draft no longer exists for this owner.');
+  if (message.status === 'sent') return { skipped: true, reason: 'already_sent' };
+  if (message.status !== 'draft') return { skipped: true, reason: `status_${message.status}` };
+
+  const { error: approveError } = await ctx.admin
+    .from('outreach_messages')
+    .update({
+      status: 'approved',
+      approved_at: new Date().toISOString(),
+      failed_reason: null,
+    })
+    .eq('id', messageId)
+    .eq('owner_id', ownerId)
+    .eq('status', 'draft');
+
+  if (approveError) throw new Error(`Could not approve the draft: ${approveError.message}`);
+
+  await ctx.log('info', 'NOVA approved its own draft; the send gates decide whether it goes.', {
+    messageId,
+  });
+
+  return await relaySendEmail({
+    ...ctx,
+    job: { ...ctx.job, payload: { ...ctx.job.payload, messageId } },
+  });
 };

@@ -74,6 +74,22 @@ export function MessageBubble({ message }: { message: Message }) {
         <AppText variant="body" style={{ color: colors.text }}>
           {message.text}
         </AppText>
+        {message.files && message.files.length > 0 ? (
+          <View style={{ gap: 3, marginTop: 6 }}>
+            {message.files.map((file) => (
+              <View
+                key={`${file.name}-${file.size}`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+              >
+                <Ionicons name="document-text-outline" size={11} color={colors.textMuted} />
+                <AppText variant="micro" style={{ letterSpacing: 0, color: colors.textMuted }}>
+                  {file.name}
+                  {file.truncated ? ' · first part' : ''}
+                </AppText>
+              </View>
+            ))}
+          </View>
+        ) : null}
         <AppText
           variant="micro"
           align="right"
