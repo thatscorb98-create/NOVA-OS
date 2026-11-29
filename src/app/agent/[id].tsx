@@ -324,7 +324,7 @@ export default function AgentScreen() {
                 </View>
                 <AppText variant="caption">
                   {cloudOn
-                    ? 'NOVA chooses the next useful company action and the server worker gives it to this agent. No mission setup is needed. The loop continues after this phone is closed.'
+                    ? 'NOVA chooses the next useful company action and the server worker gives it to this agent. No setup is needed. The loop continues after this phone is closed.'
                     : 'Connect the cloud to let this agent work from the server queue. Chat still works here when the local core key is set.'}
                 </AppText>
                 {cloudWork.queued > 0 ? (

@@ -62,8 +62,7 @@ export default function ProjectsScreen() {
       )}
 
       <AppText variant="micro" style={{ marginTop: spacing.xl, lineHeight: 16 }}>
-        PROJECTS HOLD CONTEXT AND MEMORY. THE CLOUD LOOP DOES THE WORK; THERE IS NO MISSION TO
-        CREATE OR LINK.
+        PROJECTS HOLD CONTEXT AND MEMORY. THE CLOUD LOOP DOES THE WORK; NO TASK SETUP IS NEEDED.
       </AppText>
     </Screen>
   );

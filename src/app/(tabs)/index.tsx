@@ -71,7 +71,7 @@ export default function HomeScreen() {
   const summary = !cloudOn
     ? 'Connect the cloud and NOVA will keep working while this phone is closed.'
     : workerAlive
-      ? 'The company loop is live. Agents pull work from the queue without a mission.'
+      ? 'The company loop is live. Agents pull work from the queue automatically.'
       : 'The cloud is connected. Wake the worker and the queue takes over.';
 
   const runCycle = () => {
