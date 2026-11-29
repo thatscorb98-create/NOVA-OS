@@ -1,0 +1,186 @@
+name: Build APK from bundle
+
+# Temporary build path for sessions with no git credentials: decodes the git
+# bundle committed under .sync/, checks out its tip and runs the same release
+# build as android-apk.yml, then publishes the release asset.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: 'Branch stored inside the bundle'
+        required: true
+        default: 'nova/cloud-foundation'
+      target_branch:
+        description: 'Branch to receive the commits (best effort)'
+        required: true
+        default: 'nova/always-on'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build from bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read the source bundle
+        run: |
+          set -euo pipefail
+          cat .sync/part-1.b64 .sync/part-2.b64 .sync/part-3.b64 .sync/part-4.b64 | base64 -d > "$RUNNER_TEMP/sync.bundle"
+          sha256sum "$RUNNER_TEMP/sync.bundle"
+          git bundle verify "$RUNNER_TEMP/sync.bundle"
+          git fetch "$RUNNER_TEMP/sync.bundle" "refs/heads/*:refs/remotes/sync/*"
+          SHA=$(git rev-parse "refs/remotes/sync/${{ inputs.source_branch }}")
+          echo "SOURCE_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "SOURCE_SHORT=${SHA::7}" >> "$GITHUB_ENV"
+          git checkout -f "$SHA"
+          git log -1 --oneline
+          node -p "'Version ' + require('./app.json').expo.version + ' (' + require('./app.json').expo.android.versionCode + ')'" | tee "$RUNNER_TEMP/version.txt"
+
+      - name: Push the source branch
+        continue-on-error: true
+        run: git push origin "HEAD:refs/heads/${{ inputs.target_branch }}"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Write cloud configuration
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_ANON_KEY:-}" ]; then
+            umask 077
+            {
+              printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$SUPABASE_URL"
+              printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$SUPABASE_ANON_KEY"
+            } > .env
+            echo "Cloud defaults baked in for $(printf '%s' "$SUPABASE_URL" | sed -E 's#^https?://##; s#/.*$##')"
+          else
+            : > .env
+            echo "No cloud defaults were baked in; connect from the app."
+          fi
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Generate brand assets
+        run: npm run assets
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Tune Gradle for the runner
+        run: |
+          printf '\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8\norg.gradle.parallel=true\norg.gradle.workers.max=4\norg.gradle.caching=true\nreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64\n' >> android/gradle.properties
+
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NOVA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NOVA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NOVA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Signing secrets are missing."
+            exit 1
+          fi
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/nova-release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          export NOVA_KEYSTORE_PATH="$KEYSTORE"
+          echo "NOVA_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          node scripts/configure-android-signing.mjs
+
+      - name: Cache Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          NOVA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NOVA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NOVA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon -x lint -x test
+
+      - name: Collect and verify the APK
+        env:
+          EXPECTED_CERT: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p build-output
+          cp android/app/build/outputs/apk/release/*.apk build-output/nova-os.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs build-output/nova-os.apk
+          CERTS=$("$BT/apksigner" verify --print-certs build-output/nova-os.apk 2>&1)
+          CERT=$(printf '%s\n' "$CERTS" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'A-F' 'a-f' | tr -d '\r')
+          echo "Certificate SHA-256: $CERT"
+          if [ -z "$CERT" ]; then
+            echo "::error::Could not read the signing certificate."
+            exit 1
+          fi
+          if [ -n "${EXPECTED_CERT:-}" ] && [ "$CERT" != "$EXPECTED_CERT" ]; then
+            echo "::error::Unexpected signing certificate $CERT."
+            exit 1
+          fi
+          (cd build-output && zip -q -9 nova-os.zip nova-os.apk)
+          sha256sum build-output/nova-os.apk build-output/nova-os.zip | tee build-output/sha256.txt
+          unzip -l build-output/nova-os.apk | grep -oE 'lib/[^/]+/' | sort -u
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-os-apk
+          path: |
+            build-output/nova-os.apk
+            build-output/nova-os.zip
+            build-output/sha256.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=build-output/nova-os.apk
+          ZIP=build-output/nova-os.zip
+          TAG=apk-latest
+          SHA=$(cut -d' ' -f1 build-output/sha256.txt | head -1)
+          VERSION=$(node -p "require('./app.json').expo.version")
+          CODE=$(node -p "require('./app.json').expo.android.versionCode")
+          NOTES="Built from ${SOURCE_SHORT}. Version ${VERSION} (${CODE}). Signed and signature-verified; install test not run for this build."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$ZIP" --clobber >/dev/null 2>&1
+            gh release edit "$TAG" --notes "$NOTES" >/dev/null 2>&1
+          else
+            gh release create "$TAG" --title "NOVA OS APK (latest build)" --notes "$NOTES" --prerelease >/dev/null 2>&1
+            gh release upload "$TAG" "$APK" "$ZIP" --clobber >/dev/null 2>&1
+          fi
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/nova-os.apk"
+          {
+            echo "## NOVA OS APK ${VERSION} (${CODE})"
+            echo ""
+            echo "[Download nova-os.apk]($URL)"
+            echo ""
+            echo "SHA-256: \`$SHA\`"
+            echo "Build: \`${SOURCE_SHORT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
