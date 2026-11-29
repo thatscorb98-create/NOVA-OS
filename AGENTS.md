@@ -11,6 +11,14 @@ Phase numbers in that file are authoritative. Some older pages under `docs/`
 use the repository's earlier labels for the replies/pipeline work and for
 delivery tracking; do not renumber the roadmap to match them.
 
+## Saved commands
+
+[`docs/agent-playbook.md`](docs/agent-playbook.md) holds the commands that were
+verified in this workspace: install and checks, the version bump, the GitHub
+Actions APK build (this VM has no Java or Android SDK), the release links, and
+the source-sync route used when `git push` has no credentials. Read it instead
+of re-deriving any of that.
+
 ## Phase status
 
 Last updated 2026-11-28.
