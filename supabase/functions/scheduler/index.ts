@@ -1,6 +1,11 @@
 import { resolveCaller } from '../_shared/auth.ts';
 import { fail, json, methodNotAllowed, preflight } from '../_shared/http.ts';
-import { loopUrgency, type LoopSnapshot } from '../_shared/loop-policy.ts';
+import {
+  loopUrgency,
+  pipelineUrgency,
+  type LoopSnapshot,
+  type PipelineSnapshot,
+} from '../_shared/loop-policy.ts';
 import { adminClient, SERVICE_VERSION } from '../_shared/supabase.ts';
 import { runQueue } from '../_shared/worker.ts';
 
@@ -99,14 +104,38 @@ Deno.serve(async (req) => {
       }
 
       const urgency = loopUrgency(snapshotData as LoopSnapshot);
-      if (!urgency.work) {
+
+      // Drafts the loop may send, and accepted quotes waiting for a payment
+      // link, are not in the Phase 8 snapshot. Read them only when the loop
+      // would otherwise stay asleep.
+      let work = urgency.work;
+      let urgent = urgency.urgent;
+
+      if (!work) {
+        const { data: pipelineData, error: pipelineError } = await admin.rpc(
+          'nova_pipeline_snapshot',
+          { p_owner_id: owner.owner_id },
+        );
+
+        if (pipelineError) {
+          throw new Error(
+            `Could not read the pipeline snapshot for ${owner.owner_id}: ${pipelineError.message}`,
+          );
+        }
+
+        const pipeline = pipelineUrgency(pipelineData as PipelineSnapshot);
+        work = pipeline.work;
+        urgent = pipeline.urgent;
+      }
+
+      if (!work) {
         idle += 1;
         continue;
       }
 
       // A recurring blocker or an empty discovery day must not write a row every
       // minute. Anything a customer is waiting on is urgent and ignores this.
-      if (!urgency.urgent) {
+      if (!urgent) {
         const { data: lastCycle, error: lastError } = await admin
           .from('company_cycles')
           .select('status, created_at')

@@ -34,6 +34,12 @@ function scoreTone(score: number | null): string {
   return colors.danger;
 }
 
+function confidenceLabel(value: number | string | null): string {
+  const pct = Math.round(Number(value) * 100);
+  if (!Number.isFinite(pct)) return 'NOT STORED';
+  return `${pct}% · ${pct >= 70 ? 'HIGH' : pct >= 40 ? 'MEDIUM' : 'LOW'}`;
+}
+
 function leadTone(status: CloudLead['status']): string {
   switch (status) {
     case 'qualified':
@@ -142,6 +148,8 @@ export default function CompanyScreen() {
   const router = useRouter();
 
   const [query, setQuery] = useState('');
+  const [leadCount, setLeadCount] = useState('100');
+  const [leadQuery, setLeadQuery] = useState('');
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
@@ -156,6 +164,18 @@ export default function CompanyScreen() {
   const cap = settings?.daily_lead_cap ?? 0;
   const threshold = settings?.score_threshold ?? 60;
   const lastRun = cloud.discoveryRuns[0] ?? null;
+
+  const autoSend = settings?.auto_send_outreach ?? false;
+  const emailOn = settings?.email_enabled ?? false;
+  const productionOn = settings?.production_enabled ?? false;
+  const mode = settings?.autonomy_mode ?? 'paused';
+  const pipelineArmed = autoSend && emailOn && productionOn && discoveryEnabled && mode === 'full';
+
+  const leadTarget = Math.max(
+    0,
+    Math.min(200, Number.parseInt(leadCount, 10) || 0),
+  );
+  const leadsToday = cloud.loopSnapshot?.counts.leadsToday ?? null;
 
   const industriesText = industriesDraft ?? (settings?.industries ?? []).join(', ');
   const geographyText = geographyDraft ?? (settings?.geography ?? []).join(', ');
@@ -198,6 +218,11 @@ export default function CompanyScreen() {
     }
   };
 
+  const addLeads = async () => {
+    if (leadTarget < 1) return;
+    await cloud.requestLeads(leadTarget, leadQuery.trim() || undefined);
+  };
+
   const savePrice = async (service: CloudCatalogService) => {
     const draft = prices[service.id];
     const value = Number.parseFloat(draft ?? '');
@@ -232,6 +257,126 @@ export default function CompanyScreen() {
       subtitle="Local Reach Workshop · discovery to pipeline."
     >
       <FadeInView>
+        <Panel accent={colors.cyan} style={{ gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot color={colors.cyan} size={7} />
+            <AppText variant="heading">ADD LEADS</AppText>
+            <AppText variant="micro" style={{ flex: 1, textAlign: 'right' }}>
+              {leadsToday === null
+                ? 'CAP FROM CLOUD'
+                : `${leadsToday} TODAY · CAP ${cap}`}
+            </AppText>
+          </View>
+
+          <AppText variant="caption">
+            Ask for a number of leads and NOVA does the setup: discovery is armed, today&apos;s lead
+            cap becomes that number, and one search run is queued per twenty leads. Each run uses a
+            different real query, because one query returns the same results and duplicates are
+            skipped. Only businesses your search provider actually returned are kept, researched and
+            scored.
+          </AppText>
+
+          <FormField
+            label="Leads to add"
+            placeholder="100"
+            value={leadCount}
+            onChangeText={setLeadCount}
+            keyboardType="number-pad"
+            maxLength={3}
+            hint="1 to 200. This is also the new daily cap."
+          />
+
+          <FormField
+            label="Search (optional)"
+            placeholder="dentists in Leeds"
+            value={leadQuery}
+            onChangeText={setLeadQuery}
+            autoCapitalize="none"
+            maxLength={160}
+            hint="Leave empty to use your industries and areas."
+          />
+
+          <NeonButton
+            label={leadTarget > 0 ? `Add ${leadTarget} leads` : 'Add leads'}
+            icon="add-circle-outline"
+            onPress={() => void addLeads()}
+            loading={cloud.busy === 'discovery'}
+            disabled={leadTarget < 1}
+          />
+
+          {cloud.lastError ? (
+            <AppText variant="micro" style={{ color: colors.danger, letterSpacing: 0 }}>
+              {cloud.lastError}
+            </AppText>
+          ) : cloud.lastMessage ? (
+            <AppText variant="micro" style={{ color: colors.textMuted, letterSpacing: 0 }}>
+              {cloud.lastMessage}
+            </AppText>
+          ) : null}
+
+          <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+            LEADS IN THE REGISTER · {cloud.leads.length}
+            {leadsToday !== null ? ` · KEPT TODAY ${leadsToday}` : ''}
+          </AppText>
+        </Panel>
+      </FadeInView>
+
+      <FadeInView delay={15} style={{ marginTop: spacing.lg }}>
+        <Panel accent={pipelineArmed ? colors.success : colors.violet} style={{ gap: spacing.sm }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot color={pipelineArmed ? colors.success : colors.violet} size={7} />
+            <AppText variant="heading">AUTOPILOT PIPELINE</AppText>
+            <AppText variant="micro" style={{ flex: 1, textAlign: 'right' }}>
+              {pipelineArmed ? 'ARMED' : autoSend ? 'PART ARMED' : 'MANUAL'}
+            </AppText>
+          </View>
+
+          <AppText variant="caption">
+            One chain, run by the worker every five minutes while the phone is closed: keep 10 new
+            leads → write and send 10 cold emails naming the service and the thing that is actually
+            wrong with the site → read the replies → put the offer in writing with an acceptance link
+            → open Stripe checkout and email the payment link → generate the files, pass QA and email
+            the delivery. Each stage keeps its own gate; nothing is skipped to keep the chain moving.
+          </AppText>
+
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs + 2 }}>
+            <Chip label={`Leads ${cap}/day`} color={colors.cyan} />
+            <Chip
+              label={`Email ${settings?.daily_email_cap ?? 0}/day`}
+              color={emailOn ? colors.emerald : colors.textDim}
+            />
+            <Chip
+              label={autoSend ? 'Auto-send on' : 'Approval needed'}
+              color={autoSend ? colors.emerald : colors.amber}
+            />
+            <Chip label={`Mode ${mode}`} color={colors.violet} />
+          </View>
+
+          <NeonButton
+            label={pipelineArmed ? 'Disarm auto-send' : 'Arm the pipeline · 10 a day'}
+            icon={pipelineArmed ? 'pause-outline' : 'flash-outline'}
+            variant={pipelineArmed ? 'ghost' : 'solid'}
+            onPress={() =>
+              void (pipelineArmed ? cloud.setAutoSend(false) : cloud.armPipeline())
+            }
+            loading={cloud.busy === 'settings'}
+          />
+
+          <AppText variant="micro" style={{ letterSpacing: 0.3, color: colors.textDim }}>
+            NEEDS: A PRICED SERVICE IN THE CATALOG, A VERIFIED SENDING ACCOUNT, AGENTMAIL ON, AND
+            STRIPE WITH ITS WEBHOOK FOR THE PAYMENT LINK. A QUOTE IS NEVER SENT FOR A SERVICE WITH NO
+            PRICE.
+          </AppText>
+
+          {cloud.lastMessage ? (
+            <AppText variant="micro" style={{ color: colors.textMuted, letterSpacing: 0 }}>
+              {cloud.lastMessage}
+            </AppText>
+          ) : null}
+        </Panel>
+      </FadeInView>
+
+      <FadeInView delay={20} style={{ marginTop: spacing.lg }}>
         <Panel accent={discoveryEnabled ? colors.success : colors.amber}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <StatusDot color={discoveryEnabled ? colors.success : colors.amber} size={7} />
@@ -398,7 +543,7 @@ export default function CompanyScreen() {
           />
 
           <NeonButton
-            label="Queue discovery"
+            label="Queue one search run"
             icon="search-outline"
             onPress={() => void cloud.runDiscovery(query)}
             loading={cloud.busy === 'discovery'}
@@ -530,10 +675,12 @@ export default function CompanyScreen() {
                 <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
                   <StatusDot color={leadTone(lead.status)} size={4} />
                   <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
-                    {`FOUND ${relativeFromIso(lead.discovered_at)} · CONFIDENCE ${
+                    {`FOUND ${relativeFromIso(lead.discovered_at)} · ${
                       lead.research_confidence === null
-                        ? '—'
-                        : `${Math.round(lead.research_confidence * 100)}%`
+                        ? lead.score === null
+                          ? 'NOT SCORED YET'
+                          : 'NO CONFIDENCE STORED'
+                        : `CONFIDENCE ${confidenceLabel(lead.research_confidence)}`
                     }`}
                   </AppText>
                 </View>

@@ -241,7 +241,37 @@ export default function AgentScreen() {
                 thread.map((message) => <MessageBubble key={message.id} message={message} />)
               )}
 
-              {chatting ? (
+              {runtime.streaming?.key === `agent:${agent.id}` &&
+              runtime.streaming.text.length > 0 ? (
+                <View
+                  style={{
+                    alignSelf: 'flex-start',
+                    maxWidth: '88%',
+                    paddingVertical: spacing.md,
+                    paddingHorizontal: spacing.md + 2,
+                    borderRadius: radius.lg,
+                    borderBottomLeftRadius: 6,
+                    borderWidth: 1,
+                    borderColor: `${agent.accent}44`,
+                    backgroundColor: 'rgba(12, 17, 36, 0.95)',
+                  }}
+                >
+                  <View
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}
+                  >
+                    <Ionicons name={agent.icon} size={10} color={agent.accent} />
+                    <AppText variant="micro" style={{ color: agent.accent }}>
+                      {agent.name} · STREAMING
+                    </AppText>
+                  </View>
+                  <AppText variant="body" style={{ color: colors.text }}>
+                    {runtime.streaming.text}▍
+                  </AppText>
+                </View>
+              ) : null}
+
+              {chatting &&
+              !(runtime.streaming?.key === `agent:${agent.id}` && runtime.streaming.text.length > 0) ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                   <ActivityIndicator size="small" color={agent.accent} />
                   <AppText variant="micro">{agent.name} IS THINKING…</AppText>

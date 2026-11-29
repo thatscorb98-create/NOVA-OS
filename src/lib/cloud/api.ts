@@ -281,7 +281,9 @@ export async function updateCompanySettings(
     production_enabled: boolean;
     payments_live: boolean;
     stripe_live_mode: boolean;
+    auto_send_outreach: boolean;
     daily_lead_cap: number;
+    daily_email_cap: number;
     score_threshold: number;
     industries: string[];
     geography: string[];
@@ -313,6 +315,153 @@ export async function enqueueDiscovery(
 
   const job = data as { id?: string } | null;
   return job?.id ?? null;
+}
+
+/**
+ * Turn "add N leads" into queued work.
+ *
+ * One discovery run keeps at most 20 businesses, because that is the page the
+ * search provider returns, so a larger request needs several runs. Repeating
+ * the same query would only return the same results and the dedupe index would
+ * skip them, so every run gets its own real query: the owner's search with a
+ * different term, or a different industry/area combination.
+ *
+ * Nothing here invents a business. When the provider is missing or empty the
+ * run records that, and the register stays as it was.
+ */
+const LEAD_REQUEST_PAGE = 20;
+const LEAD_REQUEST_MAX = 200;
+const QUERY_TERMS = [
+  '',
+  'contact',
+  'website',
+  'phone',
+  'reviews',
+  'services',
+  'opening hours',
+  'prices',
+  'directions',
+  'near me',
+];
+
+export function leadRequestQueries(input: {
+  count: number;
+  query?: string;
+  industries: string[];
+  geography: string[];
+}): string[] {
+  const count = Math.max(1, Math.min(LEAD_REQUEST_MAX, Math.trunc(input.count) || 1));
+  const runs = Math.max(1, Math.min(QUERY_TERMS.length, Math.ceil(count / LEAD_REQUEST_PAGE)));
+  const base = input.query?.trim() ?? '';
+  const industries = input.industries.filter(Boolean);
+  const places = input.geography.filter(Boolean);
+
+  const combos: string[] = [];
+  for (const industry of industries.length ? industries : ['small business']) {
+    for (const place of places.length ? places : ['']) {
+      combos.push(`${industry} ${place} contact website`.replace(/\s+/g, ' ').trim());
+    }
+  }
+
+  const queries: string[] = [];
+  for (let index = 0; index < runs; index += 1) {
+    const seed = base || combos[index % combos.length];
+    const term = QUERY_TERMS[index];
+    queries.push(term ? `${seed} ${term}` : seed);
+  }
+
+  return queries;
+}
+
+export interface LeadRequestResult {
+  queued: number;
+  cap: number;
+  runs: string[];
+  resumed: boolean;
+  leadsToday: number;
+  perRun: number;
+}
+
+/**
+ * Arm discovery, set the daily cap to the requested number and queue one
+ * discovery run per 20 leads. The cap and the switch are written first: a run
+ * refuses to search while discovery is off, and it stops at the cap.
+ */
+export async function requestLeads(
+  client: SupabaseClient,
+  input: { count: number; query?: string },
+): Promise<LeadRequestResult> {
+  const ownerId = await currentOwnerId(client);
+
+  const { data, error } = await client
+    .from('business_settings')
+    .select('industries, geography, autonomy_mode')
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('No company settings exist yet. Create them in Cloud → Company first.');
+
+  const settings = data as {
+    industries: string[] | null;
+    geography: string[] | null;
+    autonomy_mode: string | null;
+  };
+
+  const count = Math.max(1, Math.min(LEAD_REQUEST_MAX, Math.trunc(input.count) || 1));
+  const runs = leadRequestQueries({
+    count,
+    query: input.query,
+    industries: settings.industries ?? [],
+    geography: settings.geography ?? [],
+  });
+
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+
+  const { count: todayCount, error: countError } = await client
+    .from('leads')
+    .select('id', { count: 'exact', head: true })
+    .gte('discovered_at', startOfDay.toISOString());
+
+  if (countError) throw new Error(describeCloudError(countError));
+
+  const resumed = settings.autonomy_mode === 'paused';
+  const patch: Record<string, unknown> = { discovery_enabled: true, daily_lead_cap: count };
+  if (resumed) patch.autonomy_mode = 'intelligence';
+
+  const { error: updateError } = await client
+    .from('business_settings')
+    .update(patch)
+    .eq('owner_id', ownerId);
+
+  if (updateError) throw new Error(describeCloudError(updateError));
+
+  const bucket = Date.now();
+  let queued = 0;
+
+  for (let index = 0; index < runs.length; index += 1) {
+    const { data: job, error: jobError } = await client.rpc('enqueue_agent_job', {
+      p_kind: 'atlas.discover',
+      p_payload: { query: runs[index], limit: LEAD_REQUEST_PAGE, requestedBy: 'owner' },
+      p_idempotency_key: `leadrequest:${bucket}:${index}`,
+      p_priority: 100 - index,
+    });
+
+    if (jobError) throw new Error(describeCloudError(jobError));
+
+    const row = (Array.isArray(job) ? job[0] : job) as { id?: string } | null;
+    if (row?.id) queued += 1;
+  }
+
+  return {
+    queued,
+    cap: count,
+    runs,
+    resumed,
+    leadsToday: todayCount ?? 0,
+    perRun: LEAD_REQUEST_PAGE,
+  };
 }
 
 /* -------------------------------------------------------------- Phase 3 */

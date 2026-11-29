@@ -128,6 +128,8 @@ interface CloudContextValue {
   setMode: (mode: AutonomyMode) => Promise<CloudResult>;
   cancel: (jobId: string) => Promise<CloudResult>;
   runDiscovery: (query?: string) => Promise<CloudResult>;
+  /** Arms discovery, sets the daily cap and queues a run per 20 leads. */
+  requestLeads: (count: number, query?: string) => Promise<CloudResult>;
   setDiscoveryEnabled: (enabled: boolean) => Promise<CloudResult>;
   setCatalogPrice: (
     id: string,
@@ -138,11 +140,22 @@ interface CloudContextValue {
     industries?: string[];
     geography?: string[];
     daily_lead_cap?: number;
+    daily_email_cap?: number;
     score_threshold?: number;
     email_enabled?: boolean;
+    production_enabled?: boolean;
+    discovery_enabled?: boolean;
     payments_live?: boolean;
     stripe_live_mode?: boolean;
+    auto_send_outreach?: boolean;
   }) => Promise<CloudResult>;
+  /**
+   * Arm the whole chain in one tap: 10 leads a day, 10 cold emails a day,
+   * auto-send, production and the full autonomy mode.
+   */
+  armPipeline: () => Promise<CloudResult>;
+  /** Turn the loop's own send approval on or off, leaving everything else. */
+  setAutoSend: (enabled: boolean) => Promise<CloudResult>;
   approveMessage: (id: string) => Promise<CloudResult>;
   draftForLead: (leadId: string) => Promise<CloudResult>;
   createQuote: (input: {
@@ -653,6 +666,82 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  /**
+   * Act on a real "add N leads" request: arm discovery, set the daily cap and
+   * queue one search run per 20 leads. The worker is asked for a first batch so
+   * the request starts now; whatever is left stays queued for the autopilot.
+   */
+  const requestLeads = useCallback(
+    async (count: number, query?: string): Promise<CloudResult> => {
+      const client = getSupabase();
+      if (!client) return { ok: false, error: 'No cloud project is configured.' };
+
+      setBusy('discovery');
+      setLastError(null);
+      setLastMessage(null);
+
+      try {
+        const plan = await cloudApi.requestLeads(client, { count, query });
+
+        let workerNote: string;
+        try {
+          // Drain in passes instead of one batch: each discovery run queues its
+          // own research and scoring jobs, and a single pass would leave most
+          // leads unscored (which is what made their confidence read as blank).
+          let claimedTotal = 0;
+          let succeeded = 0;
+          let failed = 0;
+
+          for (let pass = 0; pass < 6; pass += 1) {
+            const summary = await cloudApi.runWorker(client, 8);
+            claimedTotal += summary.claimed;
+            succeeded += summary.succeeded;
+            failed += summary.failed;
+            if (summary.claimed === 0) break;
+          }
+
+          workerNote =
+            claimedTotal === 0
+              ? 'The worker found nothing to claim yet; the queue keeps the runs.'
+              : `The worker ran ${claimedTotal} job(s) now: ${succeeded} succeeded, ${failed} failed.`;
+        } catch (thrown) {
+          workerNote = `The worker did not start them yet (${cloudApi.describeCloudError(
+            thrown,
+          )}). The runs stay queued.`;
+        }
+
+        let runNote = '';
+        try {
+          const latest = (await cloudApi.loadDiscoveryRuns(client, 1))[0];
+          if (latest?.status === 'failed' && latest.error) {
+            runNote = ` The last search failed: ${latest.error}`;
+          } else if (latest?.status === 'completed') {
+            runNote = ` The last search found ${latest.found} result(s) and kept ${latest.inserted}.`;
+          }
+        } catch {
+          // The summary is a nicety; a failed read must not hide the queued work.
+        }
+
+        const detail = `${
+          plan.resumed ? 'The paused company was set to Intelligence. ' : ''
+        }Cap ${plan.cap}/day, discovery armed, ${plan.queued} search run(s) queued for up to ${
+          plan.queued * plan.perRun
+        } leads. ${plan.leadsToday} lead(s) kept today already. ${workerNote}${runNote}`;
+
+        setLastMessage(detail);
+        await refresh();
+        return { ok: true, detail };
+      } catch (error) {
+        const message = cloudApi.describeCloudError(error);
+        setLastError(message);
+        return { ok: false, error: message };
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh],
+  );
+
   const setDiscoveryEnabled = useCallback(
     async (enabled: boolean): Promise<CloudResult> => {
       const client = getSupabase();
@@ -705,15 +794,80 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  const armPipeline = useCallback(async (): Promise<CloudResult> => {
+    const client = getSupabase();
+    if (!client) return { ok: false, error: 'No cloud project is configured.' };
+
+    setBusy('settings');
+    setLastError(null);
+    setLastMessage(null);
+
+    try {
+      await cloudApi.updateCompanySettings(client, {
+        discovery_enabled: true,
+        email_enabled: true,
+        production_enabled: true,
+        auto_send_outreach: true,
+        daily_lead_cap: 10,
+        daily_email_cap: 10,
+      });
+      await cloudApi.setAutonomyMode(client, 'full');
+      await refresh();
+
+      const detail =
+        'Pipeline armed: 10 leads a day, 10 cold emails a day, auto-send on, production and delivery on. Every send still needs a verified sender, room under the daily cap and no suppression; payments still need an accepted quote and Stripe confirmation.';
+      setLastMessage(detail);
+      return { ok: true, detail };
+    } catch (error) {
+      const message = cloudApi.describeCloudError(error);
+      setLastError(message);
+      return { ok: false, error: message };
+    } finally {
+      setBusy(null);
+    }
+  }, [refresh]);
+
+  const setAutoSend = useCallback(
+    async (enabled: boolean): Promise<CloudResult> => {
+      const client = getSupabase();
+      if (!client) return { ok: false, error: 'No cloud project is configured.' };
+
+      setBusy('settings');
+      setLastError(null);
+      setLastMessage(null);
+
+      try {
+        await cloudApi.updateCompanySettings(client, { auto_send_outreach: enabled });
+        await refresh();
+        const detail = enabled
+          ? 'Auto-send is on. NOVA approves the drafts it writes; the daily email cap is still the ceiling.'
+          : 'Auto-send is off. Drafts wait for your approval.';
+        setLastMessage(detail);
+        return { ok: true, detail };
+      } catch (error) {
+        const message = cloudApi.describeCloudError(error);
+        setLastError(message);
+        return { ok: false, error: message };
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh],
+  );
+
   const updateSettings = useCallback(
     async (patch: {
       industries?: string[];
       geography?: string[];
       daily_lead_cap?: number;
+      daily_email_cap?: number;
       score_threshold?: number;
       email_enabled?: boolean;
+      production_enabled?: boolean;
+      discovery_enabled?: boolean;
       payments_live?: boolean;
       stripe_live_mode?: boolean;
+      auto_send_outreach?: boolean;
     }): Promise<CloudResult> => {
       const client = getSupabase();
       if (!client) return { ok: false, error: 'No cloud project is configured.' };
@@ -726,15 +880,19 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
         await cloudApi.updateCompanySettings(client, patch);
         await refresh();
         setLastMessage(
-          patch.stripe_live_mode !== undefined
-            ? patch.stripe_live_mode
-              ? 'Live mode is on. Every checkout now uses the configured live key; a real card can be charged.'
-              : 'Live mode is off. Checkout stays in Stripe test mode.'
-            : patch.payments_live === undefined
-              ? 'Discovery settings saved.'
-              : patch.payments_live
-                ? 'Payments are switched on. Checkout still requires an accepted quote, and Stripe must confirm the payment before an order exists.'
-                : 'Payments are switched off.',
+          patch.auto_send_outreach !== undefined
+            ? patch.auto_send_outreach
+              ? 'Auto-send is on. NOVA approves the drafts it writes; every send gate still applies.'
+              : 'Auto-send is off. Drafts wait for your approval.'
+            : patch.stripe_live_mode !== undefined
+              ? patch.stripe_live_mode
+                ? 'Live mode is on. Every checkout now uses the configured live key; a real card can be charged.'
+                : 'Live mode is off. Checkout stays in Stripe test mode.'
+              : patch.payments_live === undefined
+                ? 'Company settings saved.'
+                : patch.payments_live
+                  ? 'Payments are switched on. Checkout still requires an accepted quote, and Stripe must confirm the payment before an order exists.'
+                  : 'Payments are switched off.',
         );
         return { ok: true };
       } catch (error) {
@@ -1270,13 +1428,23 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     setLastMessage(null);
 
     try {
+      // A paused company records every cycle as "paused" and works on nothing, so
+      // the run looks like it stopped itself. Pressing the button is an explicit
+      // request to work, so the pause is lifted to Intelligence first — the mode
+      // that only discovers, researches, scores and drafts.
+      const wasPaused = health?.settings?.autonomy_mode === 'paused';
+      if (wasPaused) await cloudApi.setAutonomyMode(client, 'intelligence');
+
       const jobId = await cloudApi.enqueueCompanyCycle(client);
       const summary = await cloudApi.runWorker(client, 6);
       await refresh();
 
-      const detail = jobId
-        ? `Company cycle queued. The worker ran ${summary.claimed} job(s): ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.released} deferred.`
+      const outcome = jobId
+        ? `The worker ran ${summary.claimed} job(s): ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.released} deferred.`
         : 'The cycle was already queued for this moment.';
+      const detail = wasPaused
+        ? `Company mode was paused, so it was set to Intelligence. ${outcome}`
+        : `Company cycle queued. ${outcome}`;
 
       setLastMessage(detail);
       return { ok: true, detail };
@@ -1287,7 +1455,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setBusy(null);
     }
-  }, [refresh]);
+  }, [health?.settings?.autonomy_mode, refresh]);
 
   const runAudit = useCallback(async (): Promise<CloudResult> => {
     const client = getSupabase();
@@ -1390,8 +1558,11 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       setMode,
       cancel,
       runDiscovery,
+      requestLeads,
       setDiscoveryEnabled,
       setCatalogPrice,
+      armPipeline,
+      setAutoSend,
       updateSettings,
       approveMessage,
       draftForLead,
@@ -1461,8 +1632,11 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       setMode,
       cancel,
       runDiscovery,
+      requestLeads,
       setDiscoveryEnabled,
       setCatalogPrice,
+      armPipeline,
+      setAutoSend,
       updateSettings,
       approveMessage,
       draftForLead,

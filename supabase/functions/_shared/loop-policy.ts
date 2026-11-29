@@ -64,7 +64,38 @@ export interface LoopUrgency {
   work: boolean;
 }
 
+export interface PipelineSnapshot {
+  /** The owner let the loop approve the outreach it wrote. */
+  autoSend: boolean;
+  emailEnabled: boolean;
+  paymentsLive: boolean;
+  mode: string;
+  drafts: number;
+  nextDraftId: string | null;
+  /** Accepted quotes with no payment link emailed yet. */
+  checkoutQuotes: number;
+  nextCheckoutQuoteId: string | null;
+}
+
 export const OUTREACH_MODES = new Set<string>(['outreach', 'sales', 'revenue', 'full']);
+
+/**
+ * The work the Phase 8 snapshot does not count: drafts the loop may send, and
+ * accepted quotes waiting for their payment link.
+ *
+ * A quote waiting while payments are off is work (the loop records the hold
+ * once) but not urgent, so it cannot wake the loop every minute.
+ */
+export function pipelineUrgency(pipeline: PipelineSnapshot | null | undefined): LoopUrgency {
+  if (!pipeline) return { urgent: false, work: false };
+
+  const acceptedWaiting = pipeline.checkoutQuotes > 0;
+  const checkout = acceptedWaiting && pipeline.paymentsLive;
+  const drafts =
+    pipeline.autoSend && pipeline.emailEnabled && OUTREACH_MODES.has(pipeline.mode) && pipeline.drafts > 0;
+
+  return { urgent: checkout || drafts, work: acceptedWaiting || drafts };
+}
 
 export function loopUrgency(snapshot: LoopSnapshot): LoopUrgency {
   if (snapshot.mode === 'paused') return { urgent: false, work: false };

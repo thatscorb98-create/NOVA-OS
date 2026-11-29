@@ -48,6 +48,8 @@ export interface CloudSettings {
   production_enabled: boolean;
   payments_live: boolean;
   stripe_live_mode: boolean;
+  /** The owner let the loop approve the outreach it wrote. */
+  auto_send_outreach: boolean;
   updated_at: string;
 }
 
@@ -147,6 +149,7 @@ export interface CloudCompanySettings {
   email_enabled: boolean;
   production_enabled: boolean;
   payments_live: boolean;
+  auto_send_outreach: boolean;
   daily_lead_cap: number;
   daily_email_cap: number;
   score_threshold: number;
