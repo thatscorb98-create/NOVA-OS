@@ -76,13 +76,20 @@ Only build on a ref that contains the current `.github/workflows/android-apk.yml
    curl -sS -m 120 -F "file=@/tmp/nova-sync.bundle" https://temp.sh/upload
    ```
 
+   temp.sh serves an HTML page to a plain GET; the file only downloads with POST:
+
+   ```bash
+   curl -fsSL -m 120 -X POST -o /tmp/check.bundle "<returned url>"
+   sha256sum /tmp/check.bundle /tmp/nova-sync.bundle   # must match
+   ```
+
 3. Create `.github/workflows/import-source.yml` on a throwaway branch from `main`
    with `GITHUB_COMMIT_MULTIPLE_FILES` (`branch: nova/source-sync`, `base_branch: main`).
    It needs `permissions: contents: write` and this body:
 
    ```yaml
    - run: |
-       curl -fsSL --retry 3 -o "$RUNNER_TEMP/sync.bundle" "${{ inputs.bundle_url }}"
+       curl -fsSL --retry 3 -X POST -o "$RUNNER_TEMP/sync.bundle" "${{ inputs.bundle_url }}"
        git bundle verify "$RUNNER_TEMP/sync.bundle"
        git fetch "$RUNNER_TEMP/sync.bundle" "refs/heads/*:refs/remotes/sync/*"
        git push origin "refs/remotes/sync/${{ inputs.source_branch }}:refs/heads/${{ inputs.target_branch }}"
