@@ -37,7 +37,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/sync.bundle" "${{ inputs.bundle_url }}"
+          curl -fsSL --retry 3 --retry-delay 2 -X POST -o "$RUNNER_TEMP/sync.bundle" "${{ inputs.bundle_url }}"
+          ls -lh "$RUNNER_TEMP/sync.bundle"
           git bundle verify "$RUNNER_TEMP/sync.bundle"
           git fetch "$RUNNER_TEMP/sync.bundle" "refs/heads/*:refs/remotes/sync/*"
           SHA=$(git rev-parse "refs/remotes/sync/${{ inputs.source_branch }}")
