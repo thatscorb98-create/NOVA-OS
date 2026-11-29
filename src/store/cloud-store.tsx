@@ -1270,13 +1270,23 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     setLastMessage(null);
 
     try {
+      // A paused company records every cycle as "paused" and works on nothing, so
+      // the run looks like it stopped itself. Pressing the button is an explicit
+      // request to work, so the pause is lifted to Intelligence first — the mode
+      // that only discovers, researches, scores and drafts.
+      const wasPaused = health?.settings?.autonomy_mode === 'paused';
+      if (wasPaused) await cloudApi.setAutonomyMode(client, 'intelligence');
+
       const jobId = await cloudApi.enqueueCompanyCycle(client);
       const summary = await cloudApi.runWorker(client, 6);
       await refresh();
 
-      const detail = jobId
-        ? `Company cycle queued. The worker ran ${summary.claimed} job(s): ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.released} deferred.`
+      const outcome = jobId
+        ? `The worker ran ${summary.claimed} job(s): ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.released} deferred.`
         : 'The cycle was already queued for this moment.';
+      const detail = wasPaused
+        ? `Company mode was paused, so it was set to Intelligence. ${outcome}`
+        : `Company cycle queued. ${outcome}`;
 
       setLastMessage(detail);
       return { ok: true, detail };
@@ -1287,7 +1297,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setBusy(null);
     }
-  }, [refresh]);
+  }, [health?.settings?.autonomy_mode, refresh]);
 
   const runAudit = useCallback(async (): Promise<CloudResult> => {
     const client = getSupabase();

@@ -51,6 +51,56 @@ const DEFINITIONS: Partial<Record<AgentToolId, ModelToolDefinition>> = {
       },
     },
   },
+  web_search: {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description:
+        'Search the live web through the owner\'s configured provider. Use it for anything that changes: competitors, prices, news, a company, a person, a product. Returns titles, URLs and snippets. Cite the URLs you actually received, and if it fails say why instead of guessing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'What to search for, in plain words.' },
+          limit: {
+            type: 'number',
+            description: 'How many results to return, 1 to 10. Defaults to 5.',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  list_files: {
+    type: 'function',
+    function: {
+      name: 'list_files',
+      description:
+        'List the files the owner attached to this conversation, with their size. Call this before read_file when you are unsure of an exact file name.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  read_file: {
+    type: 'function',
+    function: {
+      name: 'read_file',
+      description:
+        'Read an attached text file by its exact name. Returns up to 8000 characters per call; pass an offset to continue where the last read stopped.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'The exact file name, from list_files or the attachment list.',
+          },
+          offset: {
+            type: 'number',
+            description: 'Character offset to start from. Defaults to the beginning.',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
   recall_memory: {
     type: 'function',
     function: {

@@ -2,6 +2,64 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.7.1] — 2026-11-29
+
+Seventeenth Android release (`versionCode` 17).
+
+### Fixed
+
+- **The autopilot workflow exists on GitHub now.** `.github/workflows/nova-autopilot.yml` was only
+  in the local checkout, so Providers → "Open autopilot workflow" opened a blank 404 page and the
+  five-minute schedule never called the scheduler at all. The file is published, so the button opens
+  the workflow and the cron tick can run.
+- **A paused company no longer looks like a stopping cycle.** `autonomy_mode` starts as `paused`, and
+  a paused company records every cycle as `paused` and does no work, so "Run cycle now" seemed to
+  pause itself. Providers → Autopilot now reports the company mode, offers "Resume autopilot
+  (Intelligence)", and a run while paused lifts the pause to Intelligence first and says so in the
+  result.
+
+## [0.7.0] — 2026-11-29
+
+Sixteenth Android release (`versionCode` 16).
+
+### Added
+
+- **Streaming replies.** The chat now reads the model's server-sent events, so the answer appears
+  while it is written instead of after the whole request. A stream that fails before its first
+  token is retried once without streaming, so a device without a readable body still answers.
+- **Live web search.** New `web_search` tool on NOVA and every specialist. It calls a
+  user-authenticated Supabase function (`search`) that holds the provider key, so
+  `TAVILY_API_KEY`/`BRAVE_SEARCH_API_KEY` never reach the phone. Results come back as titles, URLs
+  and snippets, and the agent is told to cite them and to say when search failed.
+- **File access.** The paperclip in the chat picks up to three text files from the device, keeps the
+  text on the owner's own message, and exposes `list_files` / `read_file` so the agent reads exactly
+  the file it needs instead of every prompt carrying it. Files are never uploaded.
+
+## [0.6.9] — 2026-11-29
+
+Fifteenth Android release (`versionCode` 15).
+
+### Added
+
+- **Generate the scheduler secret on the phone.** Providers → Autopilot now makes a
+  `WORKER_SECRET` in the app (32 random bytes from `expo-crypto`, shown as 64 hex characters) with
+  a copy button, plus the three destinations it has to reach: the GitHub repository secret, the
+  Supabase function secret via the deploy workflow, and the AgentMail webhook's `x-worker-secret`
+  header. The value is shown once and never stored on the device, so a phone-only owner no longer
+  needs `openssl` or a terminal.
+
+## [0.6.8] — 2026-11-29
+
+Fourteenth Android release (`versionCode` 14).
+
+### Fixed
+
+- **Cloud setup rejected a valid Publishable key.** The connection test called `GET /rest/v1/`,
+  which Supabase accepts only for secret keys, so a correct `sb_publishable_…` key answered 401
+  and the values could not be saved. The test now calls `GET /auth/v1/health`, which accepts
+  publishable and legacy anon keys and touches no table, and it shows the gateway's own message
+  when a key really is refused.
+
 ## [0.6.7] — 2026-11-28
 
 Thirteenth Android release (`versionCode` 13).

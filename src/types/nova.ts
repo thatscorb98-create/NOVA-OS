@@ -17,7 +17,10 @@ export type AgentToolId =
   | 'list_workspace'
   | 'complete_mission'
   | 'save_memory'
-  | 'recall_memory';
+  | 'recall_memory'
+  | 'web_search'
+  | 'list_files'
+  | 'read_file';
 
 export interface Agent {
   /** Stable identifier used in storage and routing. */
@@ -175,12 +178,22 @@ export interface Project {
 
 export type MessageRole = 'user' | 'nova' | 'agent' | 'system';
 
+/** A text file the owner attached to a message, stored with that message. */
+export interface MessageFile {
+  name: string;
+  size: number;
+  text: string;
+  /** True when only the first slice of the file was kept. */
+  truncated: boolean;
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
   text: string;
   createdAt: number;
   agentId?: AgentId;
+  files?: MessageFile[];
 }
 
 export type ActivityKind = 'mission' | 'project' | 'system' | 'chat' | 'agent';

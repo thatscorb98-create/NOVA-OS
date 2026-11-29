@@ -8,7 +8,14 @@ import { colors } from '@/theme';
  * work that exists in the workspace; nothing here fabricates activity.
  */
 
-const WORKSPACE_TOOLS = ['list_workspace', 'save_memory', 'recall_memory'] as const;
+const WORKSPACE_TOOLS = [
+  'list_workspace',
+  'save_memory',
+  'recall_memory',
+  'web_search',
+  'list_files',
+  'read_file',
+] as const;
 
 export const AGENTS: Agent[] = [
   {
@@ -31,7 +38,7 @@ export const AGENTS: Agent[] = [
     personality:
       'Calm, precise operator. Direct sentences, no filler, no emoji. You explain trade-offs briefly and always state the next action.',
     temperature: 0.3,
-    tools: ['list_workspace', 'save_memory', 'recall_memory'],
+    tools: ['list_workspace', 'save_memory', 'recall_memory', 'web_search', 'list_files', 'read_file'],
   },
   {
     id: 'atlas',
