@@ -3,6 +3,8 @@ import { Linking, Pressable, Switch, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import * as Crypto from 'expo-crypto';
 
 import { AppText } from '@/components/ui/AppText';
 import { StatusDot } from '@/components/ui/Bits';
@@ -34,6 +36,16 @@ interface ProviderHealth {
 
 function openUrl(url: string) {
   Linking.openURL(url).catch(() => {});
+}
+
+/**
+ * 32 random bytes as lowercase hex, the same shape `openssl rand -hex 32`
+ * produces, so a phone can make a WORKER_SECRET without a terminal.
+ */
+function randomSecret(): string {
+  return Array.from(Crypto.getRandomBytes(32), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
 }
 
 function StatusLine({
@@ -87,6 +99,9 @@ export default function ProvidersScreen() {
     : 'https://supabase.com/dashboard';
   const webhookUrl = config.url ? `${config.url}/functions/v1/stripe-webhook` : '';
   const inboxWebhookUrl = config.url ? `${config.url}/functions/v1/webhook` : '';
+  const repoUrl = 'https://github.com/thatscorb98-create/NOVA-OS';
+  const githubSecretUrl = `${repoUrl}/settings/secrets/actions/new`;
+  const deployWorkflowUrl = `${repoUrl}/actions/workflows/supabase-deploy.yml`;
 
   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
   const [probe, setProbe] = useState(0);
@@ -99,6 +114,8 @@ export default function ProvidersScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [workerSecret, setWorkerSecret] = useState<string | null>(null);
+  const [secretCopied, setSecretCopied] = useState(false);
 
   const account = cloud.emailAccount;
   const emailOn = cloud.health?.settings?.email_enabled ?? false;
@@ -136,7 +153,12 @@ export default function ProvidersScreen() {
   const agentmailReady = Boolean(configured?.agentmail);
   const stripeReady = Boolean(configured?.stripe);
   const stripeWebhookReady = Boolean(configured?.stripeWebhook);
+  // A paused company is a third state: the secret and the worker can both be
+  // healthy while every cycle is recorded as "paused" and nothing runs.
+  const autonomyMode = cloud.health?.settings?.autonomy_mode ?? 'paused';
+  const autopilotPaused = autonomyMode === 'paused';
   const autopilotReady = Boolean(configured?.cronSecret) && Boolean(worker?.alive);
+  const autopilotLive = autopilotReady && !autopilotPaused;
   const searchReady = Boolean(configured?.search);
 
   const saveSender = async () => {
@@ -211,6 +233,23 @@ export default function ProvidersScreen() {
     }
   };
 
+  const generateSecret = () => {
+    setWorkerSecret(randomSecret());
+    setSecretCopied(false);
+    setError(null);
+  };
+
+  const copySecret = async () => {
+    if (!workerSecret) return;
+    try {
+      await Clipboard.setStringAsync(workerSecret);
+      setSecretCopied(true);
+      setError(null);
+    } catch {
+      setError('Could not copy. Long-press the value above and copy it by hand.');
+    }
+  };
+
   if (!cloud.configured) {
     return (
       <Screen eyebrow="Nova OS" title="Providers" subtitle="Connect the services NOVA uses.">
@@ -249,8 +288,9 @@ export default function ProvidersScreen() {
           <Panel style={{ gap: spacing.sm }}>
             <AppText variant="caption">
               NOVA reads its provider keys from Supabase function secrets. This screen checks which
-              keys exist and lets you set the sender identity and feature switches. It never asks for,
-              stores or displays a secret.
+              keys exist and lets you set the sender identity and feature switches. It never asks for a
+              provider key and never stores one; the scheduler secret it can generate is shown once
+              and never saved.
             </AppText>
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
               <View style={{ flex: 1 }}>
@@ -275,11 +315,15 @@ export default function ProvidersScreen() {
 
         <FadeInView delay={40}>
           <SectionHeader label="Autopilot" />
-          <Panel accent={autopilotReady ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
+          <Panel accent={autopilotLive ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <StatusDot color={autopilotReady ? colors.success : colors.amber} size={7} />
+              <StatusDot color={autopilotLive ? colors.success : colors.amber} size={7} />
               <AppText variant="heading">
-                {autopilotReady ? 'AUTOPILOT RUNNING' : 'AUTOPILOT NEEDS A TICK'}
+                {autopilotPaused
+                  ? 'AUTOPILOT PAUSED'
+                  : autopilotReady
+                    ? 'AUTOPILOT RUNNING'
+                    : 'AUTOPILOT NEEDS A TICK'}
               </AppText>
             </View>
             <AppText variant="caption">
@@ -302,6 +346,110 @@ export default function ProvidersScreen() {
               ok={Boolean(configured?.cronSecret)}
               detail="WORKER_SECRET must exist in Supabase and in GitHub Secrets with the same value."
             />
+            <StatusLine
+              label="Company mode"
+              ok={!autopilotPaused}
+              detail={
+                autopilotPaused
+                  ? 'Paused — the scheduler queues a cycle and the cycle records "paused" without doing work.'
+                  : `${
+                      autonomyMode.charAt(0).toUpperCase() + autonomyMode.slice(1)
+                    } · cycles do work unless a gate stops them.`
+              }
+            />
+            {autopilotPaused ? (
+              <NeonButton
+                label="Resume autopilot (Intelligence)"
+                icon="play-outline"
+                onPress={() => void cloud.setMode('intelligence')}
+                loading={cloud.busy === 'mode'}
+              />
+            ) : null}
+
+            <View
+              style={{
+                borderRadius: radius.md,
+                borderWidth: 1,
+                borderColor: colors.panelBorder,
+                backgroundColor: 'rgba(10, 14, 28, 0.9)',
+                padding: spacing.md,
+                gap: spacing.sm,
+              }}
+            >
+              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                GENERATE WORKER_SECRET
+              </AppText>
+              {workerSecret ? (
+                <>
+                  <AppText variant="body" selectable style={{ letterSpacing: 0.4, color: colors.cyanBright }}>
+                    {workerSecret}
+                  </AppText>
+                  <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                    <View style={{ flex: 1 }}>
+                      <NeonButton
+                        label={secretCopied ? 'Copied' : 'Copy secret'}
+                        icon="copy-outline"
+                        onPress={() => void copySecret()}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <NeonButton
+                        label="New value"
+                        icon="refresh-outline"
+                        variant="ghost"
+                        onPress={generateSecret}
+                      />
+                    </View>
+                  </View>
+                  <AppText variant="micro" style={{ letterSpacing: 0, color: colors.amber }}>
+                    SHOWN ONCE. NOT SAVED ON THIS PHONE — COPY IT BEFORE YOU LEAVE THIS SCREEN.
+                  </AppText>
+                </>
+              ) : (
+                <>
+                  <AppText variant="caption">
+                    A phone has no openssl. Generate the 64-character value here and paste the same one
+                    into all three places below.
+                  </AppText>
+                  <NeonButton
+                    label="Generate scheduler secret"
+                    icon="key-outline"
+                    onPress={generateSecret}
+                  />
+                </>
+              )}
+              <AppText variant="caption">
+                1. GitHub → Settings → Secrets and variables → Actions → New repository secret, named
+                exactly `WORKER_SECRET`.
+              </AppText>
+              <AppText variant="caption">
+                2. Supabase: run Deploy Supabase backend. It copies the GitHub secret into the function
+                secret, so you never paste it into the dashboard.
+              </AppText>
+              <AppText variant="caption">
+                3. AgentMail webhook custom header `x-worker-secret`, same value, for the inbound
+                inbox.
+              </AppText>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <View style={{ flex: 1 }}>
+                  <NeonButton
+                    label="Add GitHub secret"
+                    icon="logo-github"
+                    variant="ghost"
+                    onPress={() => openUrl(githubSecretUrl)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <NeonButton
+                    label="Deploy backend"
+                    icon="cloud-upload-outline"
+                    variant="ghost"
+                    onPress={() => openUrl(deployWorkflowUrl)}
+                  />
+                </View>
+              </View>
+            </View>
+
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
               <View style={{ flex: 1 }}>
                 <NeonButton
@@ -317,17 +465,21 @@ export default function ProvidersScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <NeonButton
-                  label="Run cycle now"
+                  label={autopilotPaused ? 'Resume and run' : 'Run cycle now'}
                   icon="sync-outline"
                   variant="ghost"
                   onPress={() => void cloud.runCompanyCycle()}
-                  loading={cloud.busy === 'worker'}
+                  loading={cloud.busy === 'worker' || cloud.busy === 'mode'}
                 />
               </View>
             </View>
             <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
-              FOR TRUE AUTONOMY: ADD `WORKER_SECRET` TO GITHUB SECRETS BEFORE THE DEPLOY WORKFLOW, THEN
-              RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+              FOR TRUE AUTONOMY: GENERATE `WORKER_SECRET` ABOVE, ADD IT TO GITHUB SECRETS, RUN THE DEPLOY
+              WORKFLOW, THEN RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+            </AppText>
+            <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+              A PAUSED COMPANY IS NOT A FAILURE: THE TICK SUCCEEDS, THE CYCLE RECORDS "PAUSED" AND DOES
+              NOTHING. RUNNING A CYCLE HERE LIFTS THE PAUSE TO INTELLIGENCE FIRST.
             </AppText>
           </Panel>
         </FadeInView>

@@ -117,6 +117,27 @@ export default function MailScreen() {
 
   const emailOn = cloud.health?.settings?.email_enabled ?? false;
   const account = cloud.emailAccount;
+
+  /** The switch and the sender are two different gates; naming both ends the
+   * "it says enabled but Mail says off" confusion: the sender row's `enabled`
+   * is the mailbox, and `email_enabled` is the company-wide send switch. */
+  const turnEmailOn = async () => {
+    setBusy('email');
+    setError(null);
+    setNotice(null);
+    try {
+      await cloud.updateSettings({ email_enabled: true });
+      setNotice(
+        account?.verified
+          ? 'Email is on. Every send still passes the daily cap and suppression checks.'
+          : 'Email is on, but nothing can send until the sender is confirmed in AgentMail.',
+      );
+    } catch (thrown) {
+      setError(describeCloudError(thrown));
+    } finally {
+      setBusy(null);
+    }
+  };
   const inbox = cloud.replies.filter(
     (reply) => reply.kind === 'replied' || reply.kind === 'unsubscribed',
   );
@@ -260,13 +281,21 @@ export default function MailScreen() {
             <AppText variant="caption" style={{ marginTop: spacing.sm }}>
               {emailOn
                 ? 'Sending is switched on. Every send still passes the sender, daily cap and suppression checks.'
-                : 'You can read and approve mail here. Nothing sends until email is switched on in Providers and a sender is confirmed.'}
+                : 'You can read and approve mail here. Nothing sends until the email switch is on and a sender is confirmed.'}
             </AppText>
             <AppText variant="micro" style={{ marginTop: spacing.sm, letterSpacing: 0.4 }}>
+              {`EMAIL SWITCH ${emailOn ? 'ON' : 'OFF'}`}
+            </AppText>
+            <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
               {account
-                ? `Sender ${account.from_email ?? 'unset'} · ${account.verified ? 'confirmed' : 'not confirmed'} · ${account.enabled ? 'enabled' : 'disabled'}`
+                ? `SENDER ${account.from_email ?? 'unset'} · ${account.verified ? 'CONFIRMED' : 'NOT CONFIRMED'} · MAILBOX ${account.enabled ? 'ENABLED' : 'DISABLED'}`
                 : 'NO AGENTMAIL SENDER IS SET UP YET'}
             </AppText>
+            {!emailOn ? (
+              <AppText variant="micro" style={{ letterSpacing: 0.4, color: colors.amber }}>
+                MAILBOX ENABLED IS NOT THE SAME AS THE EMAIL SWITCH. THE SWITCH IS THE COMPANY GATE.
+              </AppText>
+            ) : null}
             <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
               <View style={{ flex: 1 }}>
                 <NeonButton
@@ -285,6 +314,16 @@ export default function MailScreen() {
                 />
               </View>
             </View>
+            {!emailOn ? (
+              <View style={{ marginTop: spacing.sm }}>
+                <NeonButton
+                  label="Turn email on"
+                  icon="mail-unread-outline"
+                  onPress={() => void turnEmailOn()}
+                  loading={busy === 'email'}
+                />
+              </View>
+            ) : null}
           </Panel>
         </FadeInView>
 

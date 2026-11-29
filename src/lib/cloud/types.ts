@@ -42,12 +42,18 @@ export interface CloudSettings {
   daily_email_cap: number;
   max_concurrency: number;
   score_threshold: number;
+  /** Prospect criteria the engine searches for and rewards. */
+  lead_criteria: string[];
+  /** Optional free-text discovery query that replaces the industry/area seed. */
+  discovery_query: string | null;
   ai_budget_cents: number;
   ai_spend_cents: number;
   email_enabled: boolean;
   production_enabled: boolean;
   payments_live: boolean;
   stripe_live_mode: boolean;
+  /** The owner let the loop approve the outreach it wrote. */
+  auto_send_outreach: boolean;
   updated_at: string;
 }
 
@@ -109,6 +115,8 @@ export interface CloudLead {
   recommended_service: string | null;
   recommended_service_key: string | null;
   score_breakdown: Record<string, unknown> | null;
+  /** What research observed on this lead's site. null means not observed. */
+  signals: Record<string, boolean | null> | null;
   discovered_at: string;
   qualified_at: string | null;
 }
@@ -147,11 +155,44 @@ export interface CloudCompanySettings {
   email_enabled: boolean;
   production_enabled: boolean;
   payments_live: boolean;
+  auto_send_outreach: boolean;
   daily_lead_cap: number;
   daily_email_cap: number;
   score_threshold: number;
+  lead_criteria: string[];
+  discovery_query: string | null;
   industries: string[];
   geography: string[];
+}
+
+export type LeadCriterion = 'outdated_site' | 'unanswered_reviews' | 'no_ai_offer';
+
+/**
+ * The Profit Engine dashboard. Every figure is a count over real rows; a ratio
+ * is null when its denominator is zero, so the app can say "no sends yet"
+ * instead of showing a confident 0%.
+ */
+export interface CloudMetrics {
+  day: string;
+  leads_today: number;
+  leads_week: number;
+  leads_total: number;
+  qualified_total: number;
+  emails_sent_today: number;
+  emails_sent_week: number;
+  replies_week: number;
+  quotes_sent_week: number;
+  quotes_accepted_week: number;
+  deals_won_week: number;
+  orders_week: number;
+  revenue_cents_week: number;
+  revenue_cents_total: number;
+  cost_cents_week: number;
+  cost_cents_total: number;
+  reply_rate: number | null;
+  close_rate: number | null;
+  quote_close_rate: number | null;
+  computed_at: string;
 }
 
 export type OutreachStatus =

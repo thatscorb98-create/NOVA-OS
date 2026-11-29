@@ -3,7 +3,12 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import type { JobContext, JobHandler } from '../jobs.ts';
 import { searchBusinesses } from '../providers/search.ts';
 import { domainOf, fetchPageEvidence, normalizeUrl } from '../providers/website.ts';
-import { scoreLead, type CatalogService } from '../scoring.ts';
+import {
+  normalizeCriteria,
+  scoreLead,
+  type CatalogService,
+  type LeadCriterion,
+} from '../scoring.ts';
 
 /**
  * Phase 2 handlers.
@@ -22,6 +27,27 @@ interface SettingsRow {
   industries: string[];
   geography: string[];
   score_threshold: number;
+  lead_criteria: string[] | null;
+  discovery_query: string | null;
+}
+
+/**
+ * How each Profit Engine criterion reads as a search phrase. Two criteria at
+ * most are combined into one query, because stacking all three narrows a search
+ * until the provider returns nothing.
+ */
+const CRITERIA_QUERY: Record<LeadCriterion, string> = {
+  outdated_site: 'outdated website',
+  unanswered_reviews: 'unanswered google reviews',
+  no_ai_offer: 'no online booking',
+};
+
+function criteriaPhrase(criteria: LeadCriterion[]): string {
+  return criteria
+    .slice(0, 2)
+    .map((criterion) => CRITERIA_QUERY[criterion])
+    .filter(Boolean)
+    .join(' or ');
 }
 
 const DIRECTORY_DOMAINS = [
@@ -49,7 +75,9 @@ const DIRECTORY_DOMAINS = [
 async function loadSettings(admin: SupabaseClient, ownerId: string): Promise<SettingsRow> {
   const { data, error } = await admin
     .from('business_settings')
-    .select('discovery_enabled, daily_lead_cap, industries, geography, score_threshold')
+    .select(
+      'discovery_enabled, daily_lead_cap, industries, geography, score_threshold, lead_criteria, discovery_query',
+    )
     .eq('owner_id', ownerId)
     .maybeSingle();
 
@@ -112,8 +140,15 @@ export const atlasDiscover: JobHandler = async (ctx: JobContext) => {
   const requestedQuery = typeof ctx.job.payload.query === 'string' ? ctx.job.payload.query.trim() : '';
   const industry = settings.industries[0] ?? 'small business';
   const place = settings.geography[0] ?? '';
-  const query =
-    requestedQuery || `${industry} ${place} small business services contact`.replace(/\s+/g, ' ').trim();
+  const criteria = normalizeCriteria(settings.lead_criteria);
+  const seed =
+    requestedQuery ||
+    (settings.discovery_query ?? '').trim() ||
+    `${industry} ${place} small business services contact`.replace(/\s+/g, ' ').trim();
+
+  // The criteria shape the query itself, so a run looks for the flaws the score
+  // will reward instead of adding businesses that cannot match them.
+  const query = `${seed} ${criteriaPhrase(criteria)}`.replace(/\s+/g, ' ').trim();
 
   const limit = Math.max(1, Math.min(Number(ctx.job.payload.limit) || 10, remaining, 20));
 
@@ -426,6 +461,7 @@ export const sterlingScore: JobHandler = async (ctx: JobContext) => {
     : null;
 
   const result = scoreLead({
+    criteria: normalizeCriteria(settings.lead_criteria),
     businessName: lead.business_name as string,
     industry: (lead.industry as string) ?? null,
     location: (lead.location as string) ?? null,
@@ -447,6 +483,7 @@ export const sterlingScore: JobHandler = async (ctx: JobContext) => {
     .update({
       score: result.score,
       score_breakdown: { ...result.breakdown, reasons: result.reasons },
+      signals: result.signals,
       research_confidence: result.confidence,
       recommended_service: result.recommendedName,
       recommended_service_key: result.recommendedKey,
@@ -483,7 +520,13 @@ export const sterlingScore: JobHandler = async (ctx: JobContext) => {
   await ctx.log(
     'info',
     `Scored ${result.score}/100 (${qualified ? 'qualified' : 'not qualified'}).`,
-    { leadId, score: result.score, threshold: settings.score_threshold },
+    {
+      leadId,
+      score: result.score,
+      threshold: settings.score_threshold,
+      matched: result.criteriaMatched,
+      signals: result.signals,
+    },
   );
 
   return {
@@ -492,5 +535,6 @@ export const sterlingScore: JobHandler = async (ctx: JobContext) => {
     qualified,
     recommended: result.recommendedKey,
     confidence: result.confidence,
+    matched: result.criteriaMatched,
   };
 };

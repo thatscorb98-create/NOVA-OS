@@ -129,8 +129,13 @@ export async function clearCloudConnection(): Promise<void> {
 }
 
 /**
- * Reads the project root with the public key. A wrong key returns 401/403 and a
- * wrong host fails to resolve, so this proves both values before they are saved.
+ * Proves the URL and the key with a real request before they are saved.
+ *
+ * `/auth/v1/health` is used on purpose, never `GET /rest/v1/`: the latter is the
+ * Data API's OpenAPI root and Supabase accepts only secret keys there, so a
+ * correct publishable key gets a 401 from it (API keys → known limitations).
+ * The auth health route accepts publishable and legacy anon keys alike and
+ * touches no table, so a failure here really is a wrong key or a wrong host.
  */
 export async function testCloudConnection(url: string, key: string): Promise<string | null> {
   const error = validateCloudConnection(url, key);
@@ -141,14 +146,17 @@ export async function testCloudConnection(url: string, key: string): Promise<str
   const timer = setTimeout(() => controller.abort(), 12000);
 
   try {
-    const response = await fetch(`${value.url}/rest/v1/`, {
+    const response = await fetch(`${value.url}/auth/v1/health`, {
       method: 'GET',
       headers: { apikey: value.key, accept: 'application/json' },
       signal: controller.signal,
     });
 
     if (response.status === 401 || response.status === 403) {
-      return 'Supabase rejected that key. Copy the Publishable key again and retry.';
+      const detail = await rejectionDetail(response);
+      return detail
+        ? `Supabase rejected the key: ${detail}`
+        : 'Supabase rejected that key. Copy the Publishable key again and retry.';
     }
     if (!response.ok) {
       return `The project answered HTTP ${response.status}. Check the Project URL.`;
@@ -159,5 +167,17 @@ export async function testCloudConnection(url: string, key: string): Promise<str
     return 'Could not reach that project. Check the URL and your connection, then retry.';
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The gateway's own message when it sends one, so the error is actionable. */
+async function rejectionDetail(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { message?: unknown; error?: unknown };
+    const message = typeof body.message === 'string' ? body.message : body.error;
+    if (typeof message !== 'string' || message.length === 0 || message.length > 120) return null;
+    return message;
+  } catch {
+    return null;
   }
 }
