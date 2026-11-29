@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,9 +11,11 @@ import { StatusPill } from '@/components/ui/Bits';
 import { Composer } from '@/components/nova/Composer';
 import { MessageBubble } from '@/components/nova/MessageBubble';
 import { NovaOrb } from '@/components/nova/NovaOrb';
+import { MAX_ATTACHMENTS, pickTextFiles } from '@/lib/files';
 import { useAgentRuntime } from '@/store/agent-runtime';
 import { useNova } from '@/store/nova-store';
 import { colors, radius, spacing } from '@/theme';
+import type { MessageFile } from '@/types/nova';
 
 const SUGGESTIONS = [
   'Research my top 3 competitors and brief me',
@@ -26,6 +28,8 @@ export default function ChatScreen() {
   const { messages } = useNova();
   const runtime = useAgentRuntime();
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<MessageFile[]>([]);
+  const [attaching, setAttaching] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const working = runtime.isBusy('nova');
@@ -34,8 +38,34 @@ export default function ChatScreen() {
   const handleSend = () => {
     if (!draft.trim() || working) return;
     const text = draft.trim();
+    const files = attachments;
     setDraft('');
-    void runtime.sendNovaMessage(text);
+    setAttachments([]);
+    void runtime.sendNovaMessage(text, files);
+  };
+
+  const handleAttach = async () => {
+    if (attaching || working) return;
+    setAttaching(true);
+    try {
+      const result = await pickTextFiles();
+      if (result.files.length > 0) {
+        setAttachments((previous) => [...previous, ...result.files].slice(0, MAX_ATTACHMENTS));
+      }
+      if (result.skipped.length > 0) {
+        Alert.alert(
+          'Some files were skipped',
+          `${result.skipped.join(', ')} could not be read as text files.`,
+        );
+      }
+    } catch (error) {
+      Alert.alert(
+        'Could not open the file picker',
+        error instanceof Error ? error.message : 'Try again.',
+      );
+    } finally {
+      setAttaching(false);
+    }
   };
 
   return (
@@ -174,7 +204,33 @@ export default function ChatScreen() {
               messages.map((message) => <MessageBubble key={message.id} message={message} />)
             )}
 
-            {working ? (
+            {runtime.streaming?.key === 'nova' && runtime.streaming.text.length > 0 ? (
+              <View
+                style={{
+                  alignSelf: 'flex-start',
+                  maxWidth: '88%',
+                  paddingVertical: spacing.md,
+                  paddingHorizontal: spacing.md + 2,
+                  borderRadius: radius.lg,
+                  borderBottomLeftRadius: 6,
+                  borderWidth: 1,
+                  borderColor: 'rgba(34, 211, 238, 0.28)',
+                  backgroundColor: 'rgba(12, 17, 36, 0.95)',
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                  <Ionicons name="planet" size={10} color={colors.cyan} />
+                  <AppText variant="micro" style={{ color: colors.cyan }}>
+                    NOVA · STREAMING
+                  </AppText>
+                </View>
+                <AppText variant="body" style={{ color: colors.text }}>
+                  {runtime.streaming.text}▍
+                </AppText>
+              </View>
+            ) : null}
+
+            {working && !(runtime.streaming?.key === 'nova' && runtime.streaming.text.length > 0) ? (
               <View
                 style={{
                   alignSelf: 'flex-start',
@@ -225,6 +281,12 @@ export default function ChatScreen() {
             onChangeText={setDraft}
             onSend={handleSend}
             placeholder={online ? 'Command NOVA…' : 'Connect the core to chat…'}
+            onAttach={online ? () => void handleAttach() : undefined}
+            attaching={attaching}
+            attachments={attachments.map((file) => ({ name: file.name }))}
+            onRemoveAttachment={(name) =>
+              setAttachments((previous) => previous.filter((file) => file.name !== name))
+            }
           />
         </KeyboardAvoidingView>
       </SafeAreaView>

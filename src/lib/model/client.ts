@@ -1,8 +1,16 @@
+import { fetch as streamingFetch } from 'expo/fetch';
+
 import { NIM_BASE_URL } from '@/lib/model/models';
 
 /**
- * Minimal, dependency-free client for NVIDIA NIM's OpenAI-compatible API.
- * Non-streaming on purpose: reliable on mobile networks and easier to persist.
+ * Minimal client for NVIDIA NIM's OpenAI-compatible API.
+ *
+ * Two paths, the same wire format:
+ *  - chatCompletion       one JSON response, used for tools, reviews and planners
+ *  - chatCompletionStream Server-sent events, used for the reply the owner reads
+ *                         so text appears while the model is still writing.
+ * The streaming path uses expo/fetch because React Native's global fetch does
+ * not expose a readable body; when it is unavailable the caller falls back.
  */
 
 export type ModelErrorKind =
@@ -60,6 +68,9 @@ export interface CompletionResult {
   toolCalls: ModelToolCall[];
   model: string;
 }
+
+/** Called for every text delta as it arrives. */
+export type TokenHandler = (delta: string) => void;
 
 interface ChatCompletionOptions {
   apiKey: string;
@@ -170,6 +181,171 @@ export async function chatCompletion({
       (data as { model?: string }).model ??
       model,
   };
+}
+
+/**
+ * Streaming completion. Every text delta is handed to `onToken` as it arrives,
+ * and tool-call fragments are assembled by index, the way the OpenAI-format SSE
+ * stream sends them. Throws before the first token when the device cannot
+ * stream, so the caller can fall back to one JSON request.
+ */
+export async function chatCompletionStream({
+  apiKey,
+  model,
+  messages,
+  tools,
+  temperature = 0.4,
+  maxTokens = 1400,
+  onToken,
+}: ChatCompletionOptions & { onToken: TokenHandler }): Promise<CompletionResult> {
+  if (!apiKey) {
+    throw new ModelError('No NVIDIA NIM API key is stored on this device.', 'config');
+  }
+
+  if (typeof TextDecoder === 'undefined') {
+    throw new ModelError('This device cannot stream model output.', 'config');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+
+  const payload: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+    stream: true,
+  };
+
+  if (tools && tools.length > 0) {
+    payload.tools = tools;
+  }
+
+  let response: Response;
+
+  try {
+    response = (await streamingFetch(`${NIM_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })) as unknown as Response;
+  } catch (error) {
+    clearTimeout(timeout);
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new ModelError('The model took too long to respond.', 'timeout');
+    }
+    throw new ModelError(
+      'Could not reach NVIDIA. Check the phone\'s internet connection and try again.',
+      'network',
+    );
+  }
+
+  if (!response.ok) {
+    const raw = await response.text();
+    clearTimeout(timeout);
+    throw mapHttpError(response.status, raw, model);
+  }
+
+  if (!response.body) {
+    clearTimeout(timeout);
+    throw new ModelError('This device cannot stream model output.', 'config');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const calls = new Map<number, { id?: string; name?: string; arguments: string }>();
+
+  let text = '';
+  let usedModel = model;
+  let buffer = '';
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      if (value) buffer += decoder.decode(value, { stream: true });
+
+      let newline = buffer.indexOf('\n');
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+
+        if (!line.startsWith('data:')) continue;
+
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+
+        let event: {
+          model?: unknown;
+          choices?: {
+            delta?: {
+              content?: unknown;
+              tool_calls?: {
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }[];
+            };
+          }[];
+        };
+
+        try {
+          event = JSON.parse(data) as typeof event;
+        } catch {
+          continue;
+        }
+
+        if (typeof event.model === 'string') usedModel = event.model;
+
+        const delta = event.choices?.[0]?.delta;
+        if (!delta) continue;
+
+        const piece = extractText(delta.content);
+        if (piece) {
+          text += piece;
+          onToken(piece);
+        }
+
+        if (Array.isArray(delta.tool_calls)) {
+          for (const rawCall of delta.tool_calls) {
+            const index = typeof rawCall.index === 'number' ? rawCall.index : 0;
+            const entry = calls.get(index) ?? { arguments: '' };
+            if (typeof rawCall.id === 'string') entry.id = rawCall.id;
+            if (typeof rawCall.function?.name === 'string') entry.name = rawCall.function.name;
+            if (typeof rawCall.function?.arguments === 'string') {
+              entry.arguments += rawCall.function.arguments;
+            }
+            calls.set(index, entry);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new ModelError('The model took too long to respond.', 'timeout');
+    }
+    throw new ModelError('The stream stopped before the reply finished. Try again.', 'network');
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const toolCalls: ModelToolCall[] = [...calls.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([index, call]) => ({
+      id: call.id ?? `call_${index}`,
+      name: call.name ?? '',
+      arguments: call.arguments || '{}',
+    }))
+    .filter((call) => call.name.length > 0);
+
+  return { text: text.trim(), toolCalls, model: usedModel };
 }
 
 function extractText(content: unknown): string {

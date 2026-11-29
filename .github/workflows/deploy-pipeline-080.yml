@@ -1,0 +1,65 @@
+name: Deploy pipeline backend
+
+# One-shot deploy for the 0.8.0 autopilot pipeline change.
+#
+# The standing workflow stops at "Apply migrations" because the pinned CLI now
+# wants --yes when it is not attached to a terminal, and nothing is changed when
+# it stops. This copy passes --yes, leaves WORKER_SECRET alone so an existing
+# scheduler keeps authenticating, then deploys every function and checks health.
+# Safe to re-run: db push is a no-op once the migration is recorded.
+#
+# Dispatch with ref=nova/pipeline-080; that ref is what gets checked out.
+# A dispatch against main fails at "No edge functions" and changes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.1
+
+      - name: Apply migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "$PROJECT_REF"
+          supabase migration list --project-ref "$PROJECT_REF"
+          supabase db push --yes --password "$SUPABASE_DB_PASSWORD"
+
+      - name: Deploy edge functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          names=$(find supabase/functions -mindepth 2 -maxdepth 2 -name index.ts -printf '%h\n' | xargs -n1 basename | sort | tr '\n' ' ')
+          if [ -z "${names// /}" ]; then
+            echo "::error::No edge functions found in this checkout."
+            exit 1
+          fi
+          read -r -a list <<< "$names"
+          echo "Deploying ${#list[@]} function(s): ${list[*]}"
+          supabase functions deploy "${list[@]}" --project-ref "$PROJECT_REF"
+
+      - name: Smoke test the health endpoint
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          url="https://${PROJECT_REF}.supabase.co/functions/v1/health"
+          body=$(curl -fsS --max-time 60 -H 'accept: application/json' "$url")
+          echo "$body" | jq .
+          echo "$body" | jq -e '.ok == true' >/dev/null

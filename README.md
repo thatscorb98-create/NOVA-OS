@@ -355,6 +355,21 @@ switch records a blocked cycle with the reason instead of working around it.
 Cloud shows the live counts, the AI budget, the last decisions and a button to
 run a cycle now; the company-mode chips pause it.
 
+### Reply inbox and outbound limits (Phase 13)
+
+Replies arrive two ways, and both write through the same `record_email_event`
+function: the AgentMail webhook, and the `closer.check_inbox` job the scheduler
+queues every ten minutes. The poll only attaches a reply to one of our sends when
+the provider's `in_reply_to` matches a stored `provider_message_id`; a message it
+cannot match is counted and left alone. It never sends.
+
+Two hard limits stand in front of every send: `daily_email_cap` and
+`weekly_email_cap` (rolling seven days, default 100). One server function,
+`email_send_allowance`, answers whether the company may send right now; the send
+gate and the app's Providers panel both read it. Providers → **Outbound limits and
+inbox** shows today's and the week's usage, sets both caps, and queues an inbox
+check. Pausing the company, or switching email off, still blocks everything.
+
 ### Studio (Phase 6)
 
 A verified paid order creates a production job. When production is armed, the

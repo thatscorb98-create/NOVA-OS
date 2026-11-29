@@ -108,6 +108,9 @@ export interface SendGateInput {
   sentToday: number;
   dailyCap: number;
   providerConfigured: boolean;
+  /** Rolling seven-day limit. Omitted only by callers that predate it. */
+  sentThisWeek?: number;
+  weeklyCap?: number;
 }
 
 /** Returns the first blocking reason, or null when a send may proceed. */
@@ -123,6 +126,12 @@ export function sendBlockedReason(input: SendGateInput): string | null {
   if (input.dailyCap <= 0) return 'The daily email cap is zero.';
   if (input.sentToday >= input.dailyCap) {
     return `The daily email cap (${input.dailyCap}) is already reached.`;
+  }
+  if (typeof input.weeklyCap === 'number') {
+    if (input.weeklyCap <= 0) return 'The weekly email cap is zero.';
+    if ((input.sentThisWeek ?? 0) >= input.weeklyCap) {
+      return `The weekly email cap (${input.weeklyCap}) is already reached.`;
+    }
   }
   return null;
 }
