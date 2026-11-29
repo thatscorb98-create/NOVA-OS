@@ -19,6 +19,11 @@ verify_jwt = false
 [functions.webhook]
 verify_jwt = false
 
+# Live search for the chat tool. The signed-in owner is checked in code with
+# resolveCaller, so an anonymous caller is refused before the provider key is used.
+[functions.search]
+verify_jwt = false
+
 # Public acceptance links: the customer has no account, so the signature in the
 # token is the authorization. The owner-only minting path checks the session in
 # code, and the acceptance itself is a service-role database function.
