@@ -30,6 +30,12 @@ concurrency:
   group: supabase-deploy
   cancel-in-progress: false
 
+env:
+  # Pinned on purpose. supabase/setup-cli@v1 resolves "latest" through
+  # api.github.com, which is rate limited from shared runner IPs and fails with
+  # "Failed to resolve latest Supabase CLI release: rate limit exceeded".
+  SUPABASE_CLI_VERSION: '2.122.1'
+
 jobs:
   deploy:
     name: Migrate and deploy
@@ -73,11 +79,29 @@ jobs:
 
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
+      # The action downloads the pinned release asset directly, so it never asks
+      # the API what "latest" is. It is still allowed to fail: the next step
+      # installs the same version from npm.
       - name: Set up Supabase CLI
+        id: cli
         if: steps.config.outputs.configured == 'true'
+        continue-on-error: true
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      - name: Set up Supabase CLI (npm fallback)
+        if: steps.config.outputs.configured == 'true' && steps.cli.outcome == 'failure'
+        env:
+          SUPABASE_CLI_VERSION: ${{ env.SUPABASE_CLI_VERSION }}
+        run: |
+          set -euo pipefail
+          echo "setup-cli failed; installing from npm instead."
+          npm install --global "supabase@${SUPABASE_CLI_VERSION}"
+
+      - name: Check Supabase CLI
+        if: steps.config.outputs.configured == 'true'
+        run: supabase --version
 
       - name: Link project
         if: steps.config.outputs.configured == 'true'
