@@ -1,11 +1,24 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 06c3267..78be200 100644
+index 06c3267..4467039 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -2,6 +2,18 @@
+@@ -2,6 +2,31 @@
  
  All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
  
++## [0.6.9] — 2026-11-29
++
++Fifteenth Android release (`versionCode` 15).
++
++### Added
++
++- **Generate the scheduler secret on the phone.** Providers → Autopilot now makes a
++  `WORKER_SECRET` in the app (32 random bytes from `expo-crypto`, shown as 64 hex characters) with
++  a copy button, plus the three destinations it has to reach: the GitHub repository secret, the
++  Supabase function secret via the deploy workflow, and the AgentMail webhook's `x-worker-secret`
++  header. The value is shown once and never stored on the device, so a phone-only owner no longer
++  needs `openssl` or a terminal.
++
 +## [0.6.8] — 2026-11-29
 +
 +Fourteenth Android release (`versionCode` 14).
@@ -22,7 +35,7 @@ index 06c3267..78be200 100644
  
  Thirteenth Android release (`versionCode` 13).
 diff --git a/app.json b/app.json
-index d155238..fb4fe0c 100644
+index d155238..92bef71 100644
 --- a/app.json
 +++ b/app.json
 @@ -2,7 +2,7 @@
@@ -30,7 +43,7 @@ index d155238..fb4fe0c 100644
      "name": "NOVA OS",
      "slug": "nova-os",
 -    "version": "0.6.7",
-+    "version": "0.6.8",
++    "version": "0.6.9",
      "orientation": "portrait",
      "scheme": "novaos",
      "icon": "./assets/icon.png",
@@ -39,10 +52,212 @@ index d155238..fb4fe0c 100644
      "android": {
        "package": "com.novaos.app",
 -      "versionCode": 13,
-+      "versionCode": 14,
++      "versionCode": 15,
        "softwareKeyboardLayoutMode": "resize",
        "predictiveBackGestureEnabled": false,
        "permissions": [
+diff --git a/package.json b/package.json
+index 3d5ed33..2a8f480 100644
+--- a/package.json
++++ b/package.json
+@@ -20,7 +20,9 @@
+     "@react-native-async-storage/async-storage": "2.2.0",
+     "@supabase/supabase-js": "^2.45.0",
+     "expo": "~58.0.26",
++    "expo-clipboard": "~58.0.4",
+     "expo-constants": "~58.0.16",
++    "expo-crypto": "~58.0.9",
+     "expo-font": "~58.0.12",
+     "expo-haptics": "~58.0.8",
+     "expo-linear-gradient": "~58.0.4",
+diff --git a/src/app/providers.tsx b/src/app/providers.tsx
+index fc88a8b..21a5ef5 100644
+--- a/src/app/providers.tsx
++++ b/src/app/providers.tsx
+@@ -3,6 +3,8 @@ import { Linking, Pressable, Switch, View } from 'react-native';
+ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+ import { useRouter } from 'expo-router';
+ import { Ionicons } from '@expo/vector-icons';
++import * as Clipboard from 'expo-clipboard';
++import * as Crypto from 'expo-crypto';
+ 
+ import { AppText } from '@/components/ui/AppText';
+ import { StatusDot } from '@/components/ui/Bits';
+@@ -36,6 +38,16 @@ function openUrl(url: string) {
+   Linking.openURL(url).catch(() => {});
+ }
+ 
++/**
++ * 32 random bytes as lowercase hex, the same shape `openssl rand -hex 32`
++ * produces, so a phone can make a WORKER_SECRET without a terminal.
++ */
++function randomSecret(): string {
++  return Array.from(Crypto.getRandomBytes(32), (byte) => byte.toString(16).padStart(2, '0')).join(
++    '',
++  );
++}
++
+ function StatusLine({
+   label,
+   ok,
+@@ -87,6 +99,9 @@ export default function ProvidersScreen() {
+     : 'https://supabase.com/dashboard';
+   const webhookUrl = config.url ? `${config.url}/functions/v1/stripe-webhook` : '';
+   const inboxWebhookUrl = config.url ? `${config.url}/functions/v1/webhook` : '';
++  const repoUrl = 'https://github.com/thatscorb98-create/NOVA-OS';
++  const githubSecretUrl = `${repoUrl}/settings/secrets/actions/new`;
++  const deployWorkflowUrl = `${repoUrl}/actions/workflows/supabase-deploy.yml`;
+ 
+   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+   const [probe, setProbe] = useState(0);
+@@ -99,6 +114,8 @@ export default function ProvidersScreen() {
+   const [busy, setBusy] = useState<string | null>(null);
+   const [notice, setNotice] = useState<string | null>(null);
+   const [error, setError] = useState<string | null>(null);
++  const [workerSecret, setWorkerSecret] = useState<string | null>(null);
++  const [secretCopied, setSecretCopied] = useState(false);
+ 
+   const account = cloud.emailAccount;
+   const emailOn = cloud.health?.settings?.email_enabled ?? false;
+@@ -211,6 +228,23 @@ export default function ProvidersScreen() {
+     }
+   };
+ 
++  const generateSecret = () => {
++    setWorkerSecret(randomSecret());
++    setSecretCopied(false);
++    setError(null);
++  };
++
++  const copySecret = async () => {
++    if (!workerSecret) return;
++    try {
++      await Clipboard.setStringAsync(workerSecret);
++      setSecretCopied(true);
++      setError(null);
++    } catch {
++      setError('Could not copy. Long-press the value above and copy it by hand.');
++    }
++  };
++
+   if (!cloud.configured) {
+     return (
+       <Screen eyebrow="Nova OS" title="Providers" subtitle="Connect the services NOVA uses.">
+@@ -249,8 +283,9 @@ export default function ProvidersScreen() {
+           <Panel style={{ gap: spacing.sm }}>
+             <AppText variant="caption">
+               NOVA reads its provider keys from Supabase function secrets. This screen checks which
+-              keys exist and lets you set the sender identity and feature switches. It never asks for,
+-              stores or displays a secret.
++              keys exist and lets you set the sender identity and feature switches. It never asks for a
++              provider key and never stores one; the scheduler secret it can generate is shown once
++              and never saved.
+             </AppText>
+             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+               <View style={{ flex: 1 }}>
+@@ -302,6 +337,91 @@ export default function ProvidersScreen() {
+               ok={Boolean(configured?.cronSecret)}
+               detail="WORKER_SECRET must exist in Supabase and in GitHub Secrets with the same value."
+             />
++
++            <View
++              style={{
++                borderRadius: radius.md,
++                borderWidth: 1,
++                borderColor: colors.panelBorder,
++                backgroundColor: 'rgba(10, 14, 28, 0.9)',
++                padding: spacing.md,
++                gap: spacing.sm,
++              }}
++            >
++              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
++                GENERATE WORKER_SECRET
++              </AppText>
++              {workerSecret ? (
++                <>
++                  <AppText variant="body" selectable style={{ letterSpacing: 0.4, color: colors.cyanBright }}>
++                    {workerSecret}
++                  </AppText>
++                  <View style={{ flexDirection: 'row', gap: spacing.sm }}>
++                    <View style={{ flex: 1 }}>
++                      <NeonButton
++                        label={secretCopied ? 'Copied' : 'Copy secret'}
++                        icon="copy-outline"
++                        onPress={() => void copySecret()}
++                      />
++                    </View>
++                    <View style={{ flex: 1 }}>
++                      <NeonButton
++                        label="New value"
++                        icon="refresh-outline"
++                        variant="ghost"
++                        onPress={generateSecret}
++                      />
++                    </View>
++                  </View>
++                  <AppText variant="micro" style={{ letterSpacing: 0, color: colors.amber }}>
++                    SHOWN ONCE. NOT SAVED ON THIS PHONE — COPY IT BEFORE YOU LEAVE THIS SCREEN.
++                  </AppText>
++                </>
++              ) : (
++                <>
++                  <AppText variant="caption">
++                    A phone has no openssl. Generate the 64-character value here and paste the same one
++                    into all three places below.
++                  </AppText>
++                  <NeonButton
++                    label="Generate scheduler secret"
++                    icon="key-outline"
++                    onPress={generateSecret}
++                  />
++                </>
++              )}
++              <AppText variant="caption">
++                1. GitHub → Settings → Secrets and variables → Actions → New repository secret, named
++                exactly `WORKER_SECRET`.
++              </AppText>
++              <AppText variant="caption">
++                2. Supabase: run Deploy Supabase backend. It copies the GitHub secret into the function
++                secret, so you never paste it into the dashboard.
++              </AppText>
++              <AppText variant="caption">
++                3. AgentMail webhook custom header `x-worker-secret`, same value, for the inbound
++                inbox.
++              </AppText>
++              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
++                <View style={{ flex: 1 }}>
++                  <NeonButton
++                    label="Add GitHub secret"
++                    icon="logo-github"
++                    variant="ghost"
++                    onPress={() => openUrl(githubSecretUrl)}
++                  />
++                </View>
++                <View style={{ flex: 1 }}>
++                  <NeonButton
++                    label="Deploy backend"
++                    icon="cloud-upload-outline"
++                    variant="ghost"
++                    onPress={() => openUrl(deployWorkflowUrl)}
++                  />
++                </View>
++              </View>
++            </View>
++
+             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+               <View style={{ flex: 1 }}>
+                 <NeonButton
+@@ -326,8 +446,8 @@ export default function ProvidersScreen() {
+               </View>
+             </View>
+             <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+-              FOR TRUE AUTONOMY: ADD `WORKER_SECRET` TO GITHUB SECRETS BEFORE THE DEPLOY WORKFLOW, THEN
+-              RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
++              FOR TRUE AUTONOMY: GENERATE `WORKER_SECRET` ABOVE, ADD IT TO GITHUB SECRETS, RUN THE DEPLOY
++              WORKFLOW, THEN RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+             </AppText>
+           </Panel>
+         </FadeInView>
 diff --git a/src/lib/cloud/config.ts b/src/lib/cloud/config.ts
 index c358192..80e8516 100644
 --- a/src/lib/cloud/config.ts
