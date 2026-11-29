@@ -1,0 +1,101 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 06c3267..78be200 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,18 @@
+ 
+ All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
+ 
++## [0.6.8] — 2026-11-29
++
++Fourteenth Android release (`versionCode` 14).
++
++### Fixed
++
++- **Cloud setup rejected a valid Publishable key.** The connection test called `GET /rest/v1/`,
++  which Supabase accepts only for secret keys, so a correct `sb_publishable_…` key answered 401
++  and the values could not be saved. The test now calls `GET /auth/v1/health`, which accepts
++  publishable and legacy anon keys and touches no table, and it shows the gateway's own message
++  when a key really is refused.
++
+ ## [0.6.7] — 2026-11-28
+ 
+ Thirteenth Android release (`versionCode` 13).
+diff --git a/app.json b/app.json
+index d155238..fb4fe0c 100644
+--- a/app.json
++++ b/app.json
+@@ -2,7 +2,7 @@
+   "expo": {
+     "name": "NOVA OS",
+     "slug": "nova-os",
+-    "version": "0.6.7",
++    "version": "0.6.8",
+     "orientation": "portrait",
+     "scheme": "novaos",
+     "icon": "./assets/icon.png",
+@@ -11,7 +11,7 @@
+     "primaryColor": "#8B5CF6",
+     "android": {
+       "package": "com.novaos.app",
+-      "versionCode": 13,
++      "versionCode": 14,
+       "softwareKeyboardLayoutMode": "resize",
+       "predictiveBackGestureEnabled": false,
+       "permissions": [
+diff --git a/src/lib/cloud/config.ts b/src/lib/cloud/config.ts
+index c358192..80e8516 100644
+--- a/src/lib/cloud/config.ts
++++ b/src/lib/cloud/config.ts
+@@ -129,8 +129,13 @@ export async function clearCloudConnection(): Promise<void> {
+ }
+ 
+ /**
+- * Reads the project root with the public key. A wrong key returns 401/403 and a
+- * wrong host fails to resolve, so this proves both values before they are saved.
++ * Proves the URL and the key with a real request before they are saved.
++ *
++ * `/auth/v1/health` is used on purpose, never `GET /rest/v1/`: the latter is the
++ * Data API's OpenAPI root and Supabase accepts only secret keys there, so a
++ * correct publishable key gets a 401 from it (API keys → known limitations).
++ * The auth health route accepts publishable and legacy anon keys alike and
++ * touches no table, so a failure here really is a wrong key or a wrong host.
+  */
+ export async function testCloudConnection(url: string, key: string): Promise<string | null> {
+   const error = validateCloudConnection(url, key);
+@@ -141,14 +146,17 @@ export async function testCloudConnection(url: string, key: string): Promise<str
+   const timer = setTimeout(() => controller.abort(), 12000);
+ 
+   try {
+-    const response = await fetch(`${value.url}/rest/v1/`, {
++    const response = await fetch(`${value.url}/auth/v1/health`, {
+       method: 'GET',
+       headers: { apikey: value.key, accept: 'application/json' },
+       signal: controller.signal,
+     });
+ 
+     if (response.status === 401 || response.status === 403) {
+-      return 'Supabase rejected that key. Copy the Publishable key again and retry.';
++      const detail = await rejectionDetail(response);
++      return detail
++        ? `Supabase rejected the key: ${detail}`
++        : 'Supabase rejected that key. Copy the Publishable key again and retry.';
+     }
+     if (!response.ok) {
+       return `The project answered HTTP ${response.status}. Check the Project URL.`;
+@@ -161,3 +169,15 @@ export async function testCloudConnection(url: string, key: string): Promise<str
+     clearTimeout(timer);
+   }
+ }
++
++/** The gateway's own message when it sends one, so the error is actionable. */
++async function rejectionDetail(response: Response): Promise<string | null> {
++  try {
++    const body = (await response.json()) as { message?: unknown; error?: unknown };
++    const message = typeof body.message === 'string' ? body.message : body.error;
++    if (typeof message !== 'string' || message.length === 0 || message.length > 120) return null;
++    return message;
++  } catch {
++    return null;
++  }
++}

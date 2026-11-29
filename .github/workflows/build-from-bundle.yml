@@ -1,8 +1,9 @@
 name: Build APK from bundle
 
 # Temporary build path for sessions with no git credentials: decodes the git
-# bundle committed under .sync/, checks out its tip and runs the same release
-# build as android-apk.yml, then publishes the release asset.
+# bundle committed under .sync/, checks out its tip, applies .sync/latest.patch
+# and runs the same release build as android-apk.yml, then publishes the release
+# asset.
 
 on:
   workflow_dispatch:
@@ -34,10 +35,16 @@ jobs:
           sha256sum "$RUNNER_TEMP/sync.bundle"
           git bundle verify "$RUNNER_TEMP/sync.bundle"
           git fetch "$RUNNER_TEMP/sync.bundle" "HEAD:refs/remotes/sync/imported"
-          SHA=$(git rev-parse refs/remotes/sync/imported)
+          # Keep the patch outside the worktree: checkout replaces tracked files.
+          cp .sync/latest.patch "$RUNNER_TEMP/latest.patch"
+          git checkout -f refs/remotes/sync/imported
+          git apply --check "$RUNNER_TEMP/latest.patch"
+          git apply "$RUNNER_TEMP/latest.patch"
+          git add -A
+          git -c user.name=nova -c user.email=nova@localhost commit -qm "Apply the pending source patch"
+          SHA=$(git rev-parse HEAD)
           echo "SOURCE_SHA=$SHA" >> "$GITHUB_ENV"
           echo "SOURCE_SHORT=${SHA::7}" >> "$GITHUB_ENV"
-          git checkout -f "$SHA"
           git log -1 --oneline
           node -p "'Version ' + require('./app.json').expo.version + ' (' + require('./app.json').expo.android.versionCode + ')'"
 
