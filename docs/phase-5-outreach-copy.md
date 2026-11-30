@@ -95,8 +95,13 @@ first violation in `outreach_messages.fallback_reason`.
   template, and the stored body is asserted not to contain the injected price,
   the foreign name or the instruction.
 
-Full suite after this phase: **121 passed, 0 failed**. `npm run typecheck` and
-`deno check` on every touched function pass.
+Full suite after this phase: **126 passed, 0 failed**. `npm run typecheck` and
+`deno check` on every touched function pass. Five of those are handler-level
+cases in `tests/outreach_draft_test.ts`, which run `echo.draft_email` against an
+in-memory database and a stubbed provider and assert what reaches the row: the
+arm column, the per-sentence citations, and a `fallback_reason` for each way the
+template is used instead of the model (template arm, kill switch, no facts, or a
+model answer the guard refuses).
 
 ## What is not built or not proven
 
