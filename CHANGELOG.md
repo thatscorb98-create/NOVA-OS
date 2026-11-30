@@ -2,6 +2,36 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [Unreleased]
+
+Autonomy roadmap **phase 6 — controlled live sending**. Built and tested locally;
+not applied to the deployed database, and no email has been sent live. Evidence:
+`docs/phase-6-controlled-sending.md`.
+
+### Added
+
+- **A derived send ramp.** `email_ramp_evidence()` and `email_ramp_state()` compute
+  the step from history — 5 a day, 10 after three clean days, 20 after six — so
+  nothing schedules it, nothing stores it and a crash cannot skip a step. A clean
+  day is a UTC day with a non-test send, no complaint and under 2% bounces; idle
+  days are skipped; a breaker trip drops the step straight back to 5.
+- **`business_settings.email_ramp_enabled`** (additive, off by default). Turned on,
+  `email_send_allowance` reports `least(daily_email_cap, step)` as `dailyCap`, so
+  the ramp can only lower a cap, never raise one.
+- **An arm guard.** A trigger on `business_settings` refuses `auto_send_outreach`
+  until 50 approved sends, no citation override and a clean breaker record exist,
+  and the error names what is missing. The app's quick-start no longer arms
+  auto-send; it says why.
+- **Citations in the approval queue.** An expanded draft lists the fact each
+  sentence cited (kind and text), plus the template reason when the model's copy
+  was refused.
+
+### Changed
+
+- `relay.send_email` takes its daily cap from `email_send_allowance` — the same
+  reader the Providers panel uses — instead of the raw setting, so the ramp binds
+  the send gate.
+
 ## [0.16.0] — 2026-11-30
 
 Twenty-eighth Android release (`versionCode` 28). Autonomy roadmap **phase 5 —

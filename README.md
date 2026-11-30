@@ -370,6 +370,14 @@ gate and the app's Providers panel both read it. Providers → **Outbound limits
 inbox** shows today's and the week's usage, sets both caps, and queues an inbox
 check. Pausing the company, or switching email off, still blocks everything.
 
+Above those, autonomy phase 6 adds a **send ramp**. With `email_ramp_enabled` on,
+`email_send_allowance` reports the lower of your daily cap and a step the send
+history has earned: 5 a day, 10 after three clean days, 20 after six. A clean day
+has a real send, no complaint and under 2% bounces; idle days are skipped, and a
+deliverability trip drops the ramp back to 5 by itself. The same rule refuses
+`auto_send_outreach` until 50 approved sends and a clean record exist, so a new
+company always starts by approving its own mail.
+
 ### Compliance baseline (autonomy phase 0)
 
 Nothing cold leaves the building without a footer. `business_settings.sender_name`
