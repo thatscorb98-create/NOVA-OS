@@ -1,0 +1,67 @@
+name: Patch Start-engine comments
+
+# Temporary one-shot: rewrites two comment blocks in
+# src/app/(tabs)/company.tsx with exact text, failing if either old block is not
+# found exactly once. Deleted after it runs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+
+      - name: Rewrite the comments
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("src/app/(tabs)/company.tsx")
+          source = path.read_text()
+          pairs = [
+              (
+                  "  // The engine runs discovery and writes drafts; auto-send is a separate switch\n"
+                  "  // the database refuses to arm until the controlled-sending gate is met, so it\n"
+                  "  // must not be part of \"the engine is on\".\n"
+                  "  const engineOn =\n"
+                  "    discoveryEnabled && (settings?.autonomy_mode ?? 'paused') !== 'paused';",
+                  "  // Auto-send is a separate, guarded switch, so it is not part of \"engine on\".\n"
+                  "  const engineOn = discoveryEnabled && (settings?.autonomy_mode ?? 'paused') !== 'paused';",
+              ),
+              (
+                  "  // Start leaves the cap alone unless it is unusable; stop closes both switches\n"
+                  "  // and pauses the mode, so nothing is sent while the engine is off. Auto-send\n"
+                  "  // is deliberately not armed here: the database refuses an early arming, and a\n"
+                  "  // refused setting would take discovery and email down with it.",
+                  "  // Start leaves the cap alone unless it is unusable; stop closes both switches\n"
+                  "  // and pauses the mode. Auto-send is never armed here: the database refuses\n"
+                  "  // that until the controlled-sending gate is met.",
+              ),
+          ]
+
+          for old, new in pairs:
+              seen = source.count(old)
+              if seen != 1:
+                  raise SystemExit(f"expected one match, found {seen}: {old.splitlines()[0]!r}")
+              source = source.replace(old, new)
+
+          path.write_text(source)
+          PY
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git diff --stat
+          git diff --quiet && { echo "::error::Nothing changed, so nothing was committed."; exit 1; }
+          git config user.name "nova-bot"
+          git config user.email "nova-bot@users.noreply.github.com"
+          git commit -am "Trim the Start-engine comments"
+          git push origin HEAD:nova/phase1-2
