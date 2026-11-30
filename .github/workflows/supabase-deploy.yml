@@ -17,6 +17,12 @@ name: Deploy Supabase backend
 
 on:
   workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Branch that holds the migrations and functions to deploy
+        required: false
+        default: nova/phase0-safety
+        type: string
   push:
     branches: [main]
     paths:
@@ -46,7 +52,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: nova/cloud-foundation
+          # The migrations and functions live on the phase branch. Before phase 0 this
+          # was pinned to nova/cloud-foundation, which stopped matching the deployed schema
+          # once phase 10-13 migrations landed elsewhere, so db push refused to run.
+          ref: ${{ inputs.target_branch || 'nova/phase0-safety' }}
 
       - name: Check configuration
         id: config
