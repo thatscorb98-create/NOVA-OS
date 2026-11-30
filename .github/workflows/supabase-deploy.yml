@@ -3,8 +3,8 @@ name: Deploy Supabase backend
 # Applies the SQL migrations and deploys every edge function directory.
 #
 # This copy lives on the default branch so the Run workflow button exists for a
-# phone browser. It checks out the NOVA OS development branch, where the
-# migrations and functions live.
+# phone browser. It checks out nova/phase1-2 by default, the branch where the
+# phase 1 (rehearsal harness) and phase 2 (measurement) work lives.
 #
 # Required repository *secrets* (Settings → Secrets and variables → Actions):
 #   SUPABASE_ACCESS_TOKEN   personal access token from supabase.com/dashboard/account/tokens
@@ -21,7 +21,7 @@ on:
       target_branch:
         description: Branch that holds the migrations and functions to deploy
         required: false
-        default: nova/phase0-safety
+        default: nova/phase1-2
         type: string
   push:
     branches: [main]
@@ -55,7 +55,7 @@ jobs:
           # The migrations and functions live on the phase branch. Before phase 0 this
           # was pinned to nova/cloud-foundation, which stopped matching the deployed schema
           # once phase 10-13 migrations landed elsewhere, so db push refused to run.
-          ref: ${{ inputs.target_branch || 'nova/phase0-safety' }}
+          ref: ${{ inputs.target_branch || 'nova/phase1-2' }}
 
       - name: Check configuration
         id: config
@@ -130,6 +130,38 @@ jobs:
         run: |
           set -euo pipefail
           supabase db push --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}" --password "$SUPABASE_DB_PASSWORD"
+
+      # Proves the phase 1 and phase 2 migrations really landed on the deployed
+      # database: migration versions, the rehearsal RPCs, scoreboard(), the new
+      # tables and the new columns. Fails the job instead of trusting db push.
+      - name: Verify phase 1 and phase 2 schema
+        if: steps.config.outputs.configured == 'true'
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          export PGHOST="db.${PROJECT_REF}.supabase.co" PGUSER=postgres PGDATABASE=postgres
+          q() { psql -v ON_ERROR_STOP=1 -At "$@"; }
+
+          echo "Migration versions:"
+          q -c "select version from supabase_migrations.schema_migrations where version in ('20261130120000','20261130140000','20261130150000') order by version;" | tee /tmp/versions.txt
+          [ "$(wc -l < /tmp/versions.txt | tr -d ' ')" = "3" ] || { echo "::error::Expected migrations 20261130120000, 20261130140000 and 20261130150000 to be applied."; exit 1; }
+
+          echo "Rehearsal and scoreboard functions:"
+          q -c "select proname from pg_proc where proname in ('scoreboard','start_rehearsal_run','resume_rehearsal_run','record_rehearsal_stage','record_rehearsal_placement') order by proname;" | tee /tmp/functions.txt
+          [ "$(wc -l < /tmp/functions.txt | tr -d ' ')" = "5" ] || { echo "::error::Expected scoreboard() and the four rehearsal functions to exist."; exit 1; }
+
+          echo "New tables:"
+          q -c "select tablename from pg_tables where schemaname = 'public' and tablename in ('ai_ledger','audit_runs') order by tablename;" | tee /tmp/tables.txt
+          [ "$(wc -l < /tmp/tables.txt | tr -d ' ')" = "2" ] || { echo "::error::Expected ai_ledger and audit_runs to exist."; exit 1; }
+
+          echo "New columns:"
+          q -c "select table_name || '.' || column_name from information_schema.columns where (table_name = 'audit_runs' and column_name in ('kind','stage','next_action')) or (table_name = 'orders' and column_name = 'owner_minutes') or (table_name = 'discovery_runs' and column_name = 'provider_calls') order by 1;" | tee /tmp/columns.txt
+          [ "$(wc -l < /tmp/columns.txt | tr -d ' ')" = "5" ] || { echo "::error::Expected the phase 1 and phase 2 columns to exist."; exit 1; }
+
+          echo "scoreboard() shape:"
+          q -c "select jsonb_typeof(scoreboard());"
 
       # The worker and scheduler authenticate callers with this header value, so
       # it must exist before the functions go live. A new value is generated only
