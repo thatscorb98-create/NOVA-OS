@@ -4,6 +4,9 @@ name: Apply phase 3 source patch
 # pushes the resulting commit. This exists because a session may have no git
 # credentials: the patch rides in through the contents API as byte-verified
 # segments and the runner does the commit and the push.
+#
+# The segments live on main, not on the target branch, so they are read out of
+# origin/main rather than the worktree.
 
 on:
   workflow_dispatch:
@@ -32,7 +35,10 @@ jobs:
       - name: Apply and commit
         run: |
           set -euo pipefail
-          cat .sync/p3?.b64 | gunzip > "$RUNNER_TEMP/phase3.patch"
+          git fetch origin main:refs/remotes/origin/main
+          for f in a b c d e f g h i j k l; do
+            git show "origin/main:.sync/p3${f}.b64"
+          done | gunzip > "$RUNNER_TEMP/phase3.patch"
           echo "patch bytes: $(wc -c < "$RUNNER_TEMP/phase3.patch")"
           sha256sum "$RUNNER_TEMP/phase3.patch"
           git apply --check "$RUNNER_TEMP/phase3.patch"
