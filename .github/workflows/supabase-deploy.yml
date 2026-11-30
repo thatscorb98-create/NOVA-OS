@@ -117,7 +117,7 @@ jobs:
             echo "::warning::WORKER_SECRET was not set, so a new one was generated for this deployment and was not printed."
             echo "::warning::Add a repository secret named WORKER_SECRET to keep it stable across deployments; otherwise it rotates on every deploy and any external scheduler holding the old value stops working."
           fi
-          supabase secrets set WORKER_SECRET="$value" --project-ref "$PROJECT_REF"
+          supabase secrets set --yes WORKER_SECRET="$value" --project-ref "$PROJECT_REF"
 
       - name: Discover edge functions
         id: functions
