@@ -53,10 +53,8 @@ jobs:
           echo "== report refuses an anonymous caller =="
           "${PSQL[@]}" -c "select copy_variants();" || echo "refused as expected: no auth.uid()"
 
-          echo "== report as a signed-in owner =="
-          "${PSQL[@]}" -c "select set_config('request.jwt.claims', json_build_object('sub','00000000-0000-0000-0000-000000000001','role','authenticated')::text, false);"
-          "${PSQL[@]}" -c "select jsonb_typeof(copy_variants());"
-          "${PSQL[@]}" -c "select jsonb_pretty(copy_variants());"
+          echo "== report as a signed-in owner (one session) =="
+          "${PSQL[@]}" -c "select set_config('request.jwt.claims', json_build_object('sub','00000000-0000-0000-0000-000000000001','role','authenticated')::text, false); select jsonb_pretty(copy_variants());"
 
           echo "== drafts by variant =="
           "${PSQL[@]}" -c "select coalesce(variant,'(none)'), count(*) from public.outreach_messages group by 1 order by 1;"
