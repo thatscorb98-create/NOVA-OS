@@ -12,9 +12,11 @@ name: Deploy Supabase backend
 #   SUPABASE_PROJECT_REF    the project ref, e.g. abcdefghijklmnop
 #   SUPABASE_DB_PASSWORD    the database password set when the project was created
 #
-# Optional secret:
-#   WORKER_SECRET           shared secret for the scheduler; generated on the
-#                           first run and stored as a function secret if absent
+# Required secret:
+#   WORKER_SECRET           shared secret for the scheduler. The deploy stops
+#                           before it touches anything if this is absent: a
+#                           rotated value would silently break every scheduled
+#                           caller, so it is never generated here.
 #
 # A push to supabase/** deploys automatically once the secrets exist. Before
 # that it warns and skips, so an unconfigured repository does not fail.
@@ -101,8 +103,23 @@ jobs:
           supabase db push --yes --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}" --password "$SUPABASE_DB_PASSWORD"
 
       # The worker and scheduler authenticate callers with this header value, so
-      # it must exist before the functions go live. A new value is generated only
-      # when no secret is provided, and it is never echoed.
+      # it must exist before the functions go live. A missing secret fails the
+      # deploy here instead of generating a new one: the scheduler and the phone
+      # app hold the previous value, and a quiet rotation leaves the backend
+      # running with a secret nobody can send.
+      - name: Require the shared worker secret
+        if: steps.config.outputs.configured == 'true'
+        env:
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKER_SECRET:-}" ]; then
+            echo "::error::WORKER_SECRET is not set in this repository's Actions secrets, so the deployment stopped before deploying anything."
+            echo "::error::Add a repository secret named WORKER_SECRET (Settings → Secrets and variables → Actions) with the value the scheduler already sends, then run this workflow again."
+            exit 1
+          fi
+          echo "WORKER_SECRET is present; the existing value is reused and never printed."
+
       - name: Configure worker secret
         if: steps.config.outputs.configured == 'true'
         env:
@@ -111,13 +128,7 @@ jobs:
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
           set -euo pipefail
-          value="${WORKER_SECRET:-}"
-          if [ -z "$value" ]; then
-            value=$(openssl rand -hex 32)
-            echo "::warning::WORKER_SECRET was not set, so a new one was generated for this deployment and was not printed."
-            echo "::warning::Add a repository secret named WORKER_SECRET to keep it stable across deployments; otherwise it rotates on every deploy and any external scheduler holding the old value stops working."
-          fi
-          supabase secrets set --yes WORKER_SECRET="$value" --project-ref "$PROJECT_REF"
+          supabase secrets set --yes WORKER_SECRET="$WORKER_SECRET" --project-ref "$PROJECT_REF"
 
       - name: Discover edge functions
         id: functions
