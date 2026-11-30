@@ -31,66 +31,51 @@ echo "scoreboard() returns: $shape"
 # --- Phase 6: the controlled-sending ramp and the auto-send guard ----------
 
 echo "Send ramp functions:"
-q -c "select proname from pg_proc where proname in ('email_ramp_evidence','email_ramp_state','email_send_allowance') order by proname;" | tee /tmp/ramp_functions.txt
-[ "$(wc -l < /tmp/ramp_functions.txt | tr -d ' ')" = "3" ] || { echo "::error::Expected email_ramp_evidence(), email_ramp_state() and email_send_allowance() to exist."; exit 1; }
+q -c "select proname || ':' || pg_get_function_result(oid) from pg_proc where proname in ('email_ramp_evidence','email_ramp_state','email_send_allowance') order by proname;" | tee /tmp/ramp_functions.txt
+[ "$(cat /tmp/ramp_functions.txt)" = "$(printf 'email_ramp_evidence:jsonb\nemail_ramp_state:jsonb\nemail_send_allowance:jsonb')" ] \
+  || { echo "::error::Expected email_ramp_evidence(), email_ramp_state() and email_send_allowance() to exist and return jsonb."; exit 1; }
 
-for fn in email_ramp_evidence email_ramp_state email_send_allowance; do
-  shape=$(q -c "select pg_get_function_result(oid) from pg_proc where proname = '$fn';")
-  echo "$fn() returns: $shape"
-  [ "$shape" = "jsonb" ] || { echo "::error::$fn() should return jsonb, got '$shape'."; exit 1; }
-done
+ramp_default=$(q -c "select column_default from information_schema.columns where table_schema = 'public' and table_name = 'business_settings' and column_name = 'email_ramp_enabled';")
+echo "business_settings.email_ramp_enabled defaults to: ${ramp_default:-<missing>}"
+[ "${ramp_default// /}" = "false" ] || { echo "::error::email_ramp_enabled is missing or does not default to false."; exit 1; }
 
-echo "business_settings.email_ramp_enabled:"
-q -c "select coalesce(column_default, '') from information_schema.columns where table_schema = 'public' and table_name = 'business_settings' and column_name = 'email_ramp_enabled';" | tee /tmp/ramp_enabled.txt
-[ -n "$(cat /tmp/ramp_enabled.txt)" ] || { echo "::error::business_settings.email_ramp_enabled is missing."; exit 1; }
-[ "$(tr -d ' ' < /tmp/ramp_enabled.txt)" = "false" ] || { echo "::error::email_ramp_enabled should default to false, got '$(cat /tmp/ramp_enabled.txt)'."; exit 1; }
-
-echo "Auto-send guard:"
-q -c "select tgname || ' (' || (case tgenabled when 'O' then 'enabled'::text else tgenabled::text end) || ')' from pg_trigger where tgrelid = 'public.business_settings'::regclass and not tgisinternal and tgname = 'business_settings_guard_auto_send';" | tee /tmp/guard.txt
-grep -q 'business_settings_guard_auto_send (enabled)' /tmp/guard.txt || { echo "::error::The business_settings_guard_auto_send trigger is missing or disabled."; exit 1; }
-q -c "select proname from pg_proc where proname = 'guard_auto_send_outreach';" | tee /tmp/guard_fn.txt
-grep -qx 'guard_auto_send_outreach' /tmp/guard_fn.txt || { echo "::error::guard_auto_send_outreach() is missing."; exit 1; }
+echo "Auto-send guard trigger:"
+guard=$(q -c "select tgname || ':' || (tgenabled::text = 'O') from pg_trigger where tgrelid = 'public.business_settings'::regclass and tgname = 'business_settings_guard_auto_send';")
+echo "${guard:-<missing>}"
+[ "$guard" = "business_settings_guard_auto_send:true" ] || { echo "::error::The business_settings_guard_auto_send trigger is missing or disabled."; exit 1; }
 
 # The functions are only real if they answer for a real owner. Reading one
 # owner's evidence is a read-only call against the deployed database.
 owner=$(q -c "select owner_id from public.business_settings order by owner_id limit 1;")
 if [ -n "$owner" ]; then
-  echo "email_ramp_evidence() keys for owner $owner:"
-  keys=$(q -c "select string_agg(k, ',' order by k) from jsonb_object_keys(public.email_ramp_evidence('$owner')) k;")
-  echo "$keys"
-  for key in approvedSends step cleanDays autoSendReady missing; do
-    printf '%s' "$keys" | tr ',' '\n' | grep -qx "$key" || { echo "::error::email_ramp_evidence() is missing the '$key' key."; exit 1; }
-  done
-else
-  echo "::warning::No business_settings row yet, so the ramp functions were not called with an owner."
-fi
+  echo "email_ramp_evidence() for owner $owner:"
+  q -c "select public.email_ramp_evidence('$owner');"
+  missing=$(q -c "select coalesce(string_agg(v.k, ', '), '') from (values ('approvedSends'),('step'),('cleanDays'),('autoSendReady'),('missing')) v(k) where not (public.email_ramp_evidence('$owner') ? v.k);")
+  [ -z "$missing" ] || { echo "::error::email_ramp_evidence() is missing keys: $missing"; exit 1; }
 
-# The guard is only real if it refuses an early arming. This runs in a
-# transaction that is always rolled back, so no row actually changes: the
-# expected outcome is a check_violation from guard_auto_send_outreach().
-armed=$(q -c "select count(*) from public.business_settings where not coalesce(auto_send_outreach, false);")
-if [ "${armed:-0}" = "0" ]; then
-  echo "::warning::No business_settings row with auto_send_outreach off, so the guard was not exercised."
-else
-  echo "Guard refuses to arm auto-send on the live database:"
-  guard_out=$(psql -At -v ON_ERROR_STOP=0 "$conn" 2>&1 <<'SQL' || true
+  # The guard is only real if it refuses an arming. This runs in a transaction
+  # that is always rolled back. It disarms the owner's row first (always
+  # allowed), so a row that arrived already armed is tested as well: arming is
+  # exactly the step the guard must refuse.
+  echo "Guard refuses to arm auto-send for owner $owner (rolled back):"
+  guard_out=$(psql -At -v ON_ERROR_STOP=0 "$conn" 2>&1 <<SQL || true
 begin;
-update public.business_settings
-   set auto_send_outreach = true
- where owner_id = (select owner_id from public.business_settings
-                    where not coalesce(auto_send_outreach, false)
-                    order by owner_id limit 1);
+update public.business_settings set auto_send_outreach = false where owner_id = '$owner';
+select 'ARM_ATTEMPT';
+update public.business_settings set auto_send_outreach = true where owner_id = '$owner';
 rollback;
 SQL
 )
   printf '%s\n' "$guard_out"
-  if printf '%s' "$guard_out" | grep -q 'UPDATE 1'; then
+  # Only the arming attempt counts; the disarm above prints its own UPDATE 1.
+  arm_out=$(printf '%s\n' "$guard_out" | sed -n '/^ARM_ATTEMPT$/,$p')
+  if printf '%s' "$arm_out" | grep -q '^UPDATE 1$'; then
     echo "::error::The auto-send guard allowed auto_send_outreach = true."
     exit 1
   fi
-  if ! printf '%s' "$guard_out" | grep -q 'Auto-send stays off until'; then
-    echo "::error::The auto-send guard did not refuse the arming with its expected message."
-    exit 1
-  fi
+  printf '%s' "$arm_out" | grep -q 'Auto-send stays off until' \
+    || { echo "::error::The auto-send guard did not refuse the arming with its expected message."; exit 1; }
   echo "Guard refused the arming, and the transaction was rolled back."
+else
+  echo "::warning::No business_settings row yet, so the ramp functions and the guard were not exercised with an owner."
 fi
