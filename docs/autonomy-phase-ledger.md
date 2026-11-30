@@ -24,8 +24,8 @@ Plan of record: [`Local-Reach-Workshop-Autonomy-Roadmap.md`](Local-Reach-Worksho
 
 ## Status
 
-Last updated 2026-11-30. **0.15.0 (27)** is the last built APK: phases 1–4, the
-System → AI panel. Phase 5 is built and awaits the 0.16.0 (28) build.
+Last updated 2026-11-30. **0.16.0 (28)** is the last built APK: phases 1–6, the
+System → AI panel, the copy-variant panel and the approval queue's cited facts.
 Migrations `20261130140000`, `20261130150000`, `20261130170000`,
 `20261130180000` and `20261130190000` are applied to the deployed database and
 were verified over psql after the deploy (run `46360082615` for phases 1–4):
