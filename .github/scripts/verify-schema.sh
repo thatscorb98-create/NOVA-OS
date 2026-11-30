@@ -55,12 +55,14 @@ if [ -n "$owner" ]; then
 
   # Phase 6's rule is that the deployed row stays disarmed until the exit test is
   # signed off. A run that only printed this state let an armed row through, so
-  # it is a hard gate now: anything but `f` fails the job, before the guard test.
+  # it is a hard gate now: anything but `disarmed` fails the job, before the
+  # guard test. The words come from SQL, not psql's `t`/`f` or boolean::text's
+  # `true`/`false`, so the comparison cannot drift with how the value is printed.
   # The guard test below disarms inside its own rolled-back transaction, so it
   # would pass even against an armed row; this check is what stops that.
-  armed=$(q -c "select coalesce(auto_send_outreach::text, 'null') from public.business_settings where owner_id = '$owner';")
-  echo "auto_send_outreach on the deployed owner row: ${armed:-null}"
-  if [ "${armed:-null}" != "f" ]; then
+  armed=$(q -c "select case when coalesce(auto_send_outreach, false) then 'armed' else 'disarmed' end from public.business_settings where owner_id = '$owner';")
+  echo "auto_send_outreach on the deployed owner row: ${armed:-<missing>}"
+  if [ "${armed:-<missing>}" != "disarmed" ]; then
     echo "::error::auto_send_outreach is not false on the deployed owner row ($owner); the verifier fails while auto-send is armed."
     echo "Disarm it and run this workflow again: Company tab -> AUTOPILOT PIPELINE -> 'Disarm auto-send', or PROFIT ENGINE -> 'Stop engine'."
     echo "If neither button is shown, run this in the Supabase SQL editor: update public.business_settings set auto_send_outreach = false where owner_id = '$owner';"
