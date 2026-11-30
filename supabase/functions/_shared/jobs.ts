@@ -17,6 +17,7 @@ import { closerCheckInbox } from './handlers/inbox.ts';
 import { novaOrchestrate, relayPlanRetention } from './handlers/orchestrator.ts';
 import { auditRun } from './handlers/audit.ts';
 import { rehearsalRun } from './handlers/rehearsal.ts';
+import { aiProbe } from './handlers/gateway.ts';
 
 /**
  * Job handlers.
@@ -98,6 +99,7 @@ export const HANDLERS: Record<string, JobHandler> = {
   'relay.plan_retention': relayPlanRetention,
   'audit.run': auditRun,
   'rehearsal.run': rehearsalRun,
+  'ai.probe': aiProbe,
 
   'memory.remember': async (ctx) => {
     const rawText = ctx.job.payload.text;

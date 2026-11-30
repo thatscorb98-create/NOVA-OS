@@ -24,9 +24,9 @@ and model work.
 | Autonomy roadmap phase | Status |
 | --- | --- |
 | 0 — Safety baseline (`is_test`, compliance fields, `List-Unsubscribe`, bounce/complaint breaker, freshness and geography gates, resolve the `search` function) | **Done 2026-11-30 (0.13.0).** Gates enforced in `relay.send_email`/`relay.auto_send`; 18 unit tests pass; `List-Unsubscribe` unproven against the live provider. Evidence: `docs/phase-0-safety-baseline.md` |
-| 1 — End-to-end rehearsal harness | **Built 2026-11-30; not proven.** `rehearsal.run` walks one stage per job through the real handlers (research, verify, draft, send), stops with `waiting` on the human steps (placement, reply, test payment) and verifies the sales/production stages against real rows; `missing` placement fails, `blocked` never passes, `stripe_live_mode` fails immediately. Exit test (both seed providers plus the owner's live payment and hand refund) not run yet; the rehearsal screen's APK has not been built. Evidence: `docs/phase-1-rehearsal-harness.md` |
-| 2 — Measurement layer and Scoreboard | **Built 2026-11-30; SQL not executed.** `scoreboard()` returns funnel (raw n), 30-day deliverability, cost (`provider_calls`, `ai_ledger`, `owner_minutes`), health and headline; `is_test` excluded everywhere; rates withheld under n = 30 in `src/lib/cloud/scoreboard-math.ts`. 9 unit tests and `tsc` pass; the SQL has no database here to run against. Evidence: `docs/phase-2-measurement.md` |
-| 3 — Server-side model gateway with budget enforcement | **Next thing to build** |
+| 1 — End-to-end rehearsal harness | **Deployed 2026-11-30 (0.14.0/26); exit test outstanding.** `rehearsal.run` walks one stage per job through the real handlers (research, verify, draft, send), stops with `waiting` on the human steps (placement, reply, test payment) and verifies the sales/production stages against real rows; `missing` placement fails, `blocked` never passes, `stripe_live_mode` fails immediately. Exit test (both seed providers plus the owner's live payment and hand refund) not run yet; the rehearsal screen's APK has not been built. Evidence: `docs/phase-1-rehearsal-harness.md` |
+| 2 — Measurement layer and Scoreboard | **Deployed and verified 2026-11-30 (0.14.0/26); exit test outstanding.** `scoreboard()` returns funnel (raw n), 30-day deliverability, cost (`provider_calls`, `ai_ledger`, `owner_minutes`), health and headline; `is_test` excluded everywhere; rates withheld under n = 30 in `src/lib/cloud/scoreboard-math.ts`. 9 unit tests and `tsc` pass; the SQL has no database here to run against. Evidence: `docs/phase-2-measurement.md` |
+| 3 — Server-side model gateway with budget enforcement | **Built 2026-11-30; migration not applied, no live call.** `_shared/llm.ts` (`structuredCall`), `ai_enabled` kill switch, `ai_reserve`/`ai_settle`/`ai_fail`/`ai_gateway_state`, `ai.probe` job, 19 unit tests (kill switch, exhausted budget, injected claim rejected by the schema). Owner must add `NIM_API_KEY`; a budget of 0 refuses every call. Evidence: `docs/phase-3-model-gateway.md` |
 | 4 — Lead analyst and service matcher | Not started |
 | 5 — Guarded, A/B-tested outreach copy | Not started |
 | 6 — Controlled live sending | Not started |
@@ -34,9 +34,7 @@ and model work.
 | 8 — Autonomy ramp | Not started |
 | 9 — Delivery quality | Not started |
 
-Update this table in the same way as the phase table below. Phases 1 and 2 are built but their exit tests are outstanding, so phase 3 (the server-side model gateway) is next; every phase's live gate remains a prerequisite for any live
-send: `payments_live`, `stripe_live_mode` and
-`auto_send_outreach` stay false until the owner flips them after an exit test.
+Update this table in the same way as the phase table below. Phases 1 and 2 are deployed and verified; their exit tests are outstanding, and phase 4 (the lead analyst and service matcher) is next — it calls the phase 3 gateway, whose migration still has to be applied and whose `NIM_API_KEY` is the owner's to add. Every phase's live gate remains a prerequisite for any live send: `payments_live`, `stripe_live_mode` and `auto_send_outreach` stay false until the owner flips them after an exit test.
 
 A backup of this phase table, kept outside the repo's git history so a compacted
 session can still find it, lives at `docs/autonomy-phase-ledger.md`.
@@ -51,7 +49,7 @@ of re-deriving any of that.
 
 ## Phase status
 
-Last updated 2026-11-28.
+Last updated 2026-11-30.
 
 | Roadmap phase | Status | Evidence |
 | --- | --- | --- |

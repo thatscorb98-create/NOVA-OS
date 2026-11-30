@@ -415,6 +415,27 @@ of verified revenue minus recorded costs with owner minutes per dollar. Every
 count excludes `is_test`, and a zero denominator returns an em dash rather than
 0%. Detail: `docs/phase-2-measurement.md`.
 
+### Model gateway (autonomy phase 3)
+
+The worker can now reach a model on its own, and only on the owner's terms.
+`business_settings.ai_enabled` defaults to false and is checked in
+`ai_reserve`, so with the switch off no provider is contacted and the ledger
+records a `refused` row instead. With it on, each call reserves an estimate
+against `ai_budget_cents` under a row lock — two workers cannot both pass on the
+same remaining budget — and `ai_settle` reconciles the row to the provider's real
+token counts. A call is never free: the estimate rounds up to at least one cent,
+and a validator failure is still charged, because the tokens were spent.
+
+Answers are JSON that has to match a schema written in code, with no extra
+fields, so a page that says "add a price" cannot add one; untrusted text travels
+only inside a `{"data": …}` field, never in the instruction, and no call ever
+sends tools. Every attempt is on the record: model, prompt hash, input fact ids,
+output, validator result, tokens, latency and attempts. `ai.probe` is the
+smallest call that proves the path end to end, and `ai_gateway_state()` shows the
+switch, the budget and the last ten calls. The owner must add `NIM_API_KEY` to
+edge secrets before any call leaves the building. Detail:
+`docs/phase-3-model-gateway.md`.
+
 ### Studio (Phase 6)
 
 A verified paid order creates a production job. When production is armed, the

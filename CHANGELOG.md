@@ -2,6 +2,50 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [Unreleased]
+
+Autonomy roadmap **phase 3 — server-side model gateway with budget enforcement**.
+No APK change, so `versionCode` stays 26 and the version stays 0.14.0. Evidence:
+`docs/phase-3-model-gateway.md`.
+
+### Added
+
+- **`_shared/llm.ts`.** One entry point, `structuredCall`: reserve a cost, call
+  NVIDIA NIM's OpenAI-compatible API, parse one JSON object, validate it against
+  a schema written in code, settle the row. Timeouts (default 30s), bounded
+  retries (2), an idempotency key per job, and no tool access at all.
+- **`business_settings.ai_enabled`** (default false) — the owner kill switch,
+  read inside `ai_reserve` before anything is sent.
+- **Budget reservation.** `ai_reserve`, `ai_settle`, `ai_fail`, all service-role
+  only. `ai_reserve` takes a row lock on the settings row, charges the estimate
+  immediately and refuses with `kill_switch`, `budget_exhausted` or `duplicate`;
+  `ai_settle` reconciles to real token counts; `ai_fail` marks a call that never
+  answered and keeps its reservation charged rather than refunding a bill that
+  may already exist.
+- **`ai_ledger` audit columns** (additive): `idempotency_key`, `input_fact_ids`,
+  `output` (truncated above 8,000 characters), `validator`, `validator_reason`,
+  `latency_ms`, `attempts`; unique idempotency key per owner.
+- **`ai_gateway_state()`** — owner-scoped switch, budget, spend and last ten
+  calls.
+- **`ai.probe` job** — one instruction, one strict two-field schema, reports
+  whether the model's own word count matched. 19 unit tests in
+  `supabase/functions/tests/llm_gateway_test.ts`.
+
+### Fixed
+
+- The 0.14.0 note below said the phase 2 SQL had not been executed. Both phase 1
+  and phase 2 migrations were applied on 2026-11-30 through the deploy workflow
+  (run `46355555691`) and verified over psql: migration rows, `scoreboard` and
+  the four rehearsal functions, `ai_ledger` and `audit_runs`, and
+  `scoreboard()` returning `jsonb`. The exit tests for both phases are still
+  outstanding.
+
+### Notes
+
+- The new migration is not applied yet, and no call has reached NVIDIA: the
+  gateway stops at `no_key` until the owner adds `NIM_API_KEY` to edge secrets.
+  `payments_live`, `stripe_live_mode` and `auto_send_outreach` remain false.
+
 ## [0.14.0] — 2026-11-30
 
 Twenty-sixth Android release (`versionCode` 26). Autonomy roadmap **phase 1 — end-to-end
