@@ -108,7 +108,10 @@ export interface CloudEvent {
 
 /** The one server-side answer to "may this company send email right now?". */
 export interface CloudEmailAllowance {
+  /** The cap that applies: the owner's setting, or the ramp step when lower. */
   dailyCap: number;
+  /** The owner's typed cap, before the ramp. */
+  dailyCapSetting?: number;
   weeklyCap: number;
   sentToday: number;
   sentThisWeek: number;
@@ -126,8 +129,43 @@ export interface CloudEmailAllowance {
     windowDays: number;
     reason: string | null;
   } | null;
+  /** Phase 6: the controlled-sending ramp behind the effective cap. */
+  ramp?: CloudSendRamp | null;
   allowed: boolean;
   reason: string | null;
+}
+
+/**
+ * Phase 6 evidence. The step is derived from history, so this reads rather than
+ * stores: 5 a day, 10 after three clean days, 20 after six, and back to 5 the
+ * moment the breaker trips.
+ */
+export interface CloudSendRamp {
+  enabled: boolean;
+  dailyCapSetting: number;
+  effectiveDailyCap: number;
+  step: number;
+  cleanDays: number;
+  approvedSends: number;
+  overrides: number;
+  breakerClear: boolean;
+  bounceRate: number;
+  bounces: number;
+  complaints: number;
+  samples: number;
+  windowDays: number;
+  autoSendReady: boolean;
+  /** What still stands between the owner and arming auto-send. */
+  missing: string[];
+}
+
+/** One stored observation, shown next to the sentence that cites it. */
+export interface CloudLeadFact {
+  id: string;
+  kind: string;
+  value: string;
+  source_url: string | null;
+  fetched_at: string;
 }
 
 export interface CloudResult {
@@ -198,6 +236,8 @@ export interface CloudCompanySettings {
   production_enabled: boolean;
   payments_live: boolean;
   auto_send_outreach: boolean;
+  /** Phase 6: the ramp may lower the daily cap, never raise it. */
+  email_ramp_enabled: boolean;
   daily_lead_cap: number;
   daily_email_cap: number;
   score_threshold: number;
@@ -255,6 +295,12 @@ export interface CloudOutreachMessage {
   subject: string;
   body: string;
   status: OutreachStatus;
+  /** Phase 5 arm that wrote the body; null for anything written before it. */
+  variant: 'template' | 'llm' | null;
+  /** Fact ids each assembled sentence cited. */
+  citations: { opener: string[]; value: string[] } | null;
+  /** Why the template arm wrote this one, when the model's copy was refused. */
+  fallback_reason: string | null;
   created_at: string;
   approved_at: string | null;
   sent_at: string | null;

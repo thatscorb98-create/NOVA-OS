@@ -1064,6 +1064,8 @@ export const relaySendEmail: JobHandler = async (ctx: JobContext) => {
   });
   const allowance = (allowanceData ?? null) as
     | {
+        /** The cap that applies: the owner's number, or the ramp step when lower. */
+        dailyCap?: number;
         weeklyCap?: number;
         sentThisWeek?: number;
         breaker?: DeliverabilityState | null;
@@ -1093,7 +1095,7 @@ export const relaySendEmail: JobHandler = async (ctx: JobContext) => {
     accountVerified: Boolean(account?.verified),
     suppressed: suppressed === true,
     sentToday: sentToday ?? 0,
-    dailyCap: settings.daily_email_cap,
+    dailyCap: allowance?.dailyCap ?? settings.daily_email_cap,
     sentThisWeek: allowance?.sentThisWeek ?? 0,
     weeklyCap: allowance?.weeklyCap,
     providerConfigured: provider.configured,

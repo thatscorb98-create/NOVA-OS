@@ -152,6 +152,7 @@ interface CloudContextValue {
     payments_live?: boolean;
     stripe_live_mode?: boolean;
     auto_send_outreach?: boolean;
+    email_ramp_enabled?: boolean;
     lead_criteria?: string[];
     discovery_query?: string | null;
     sender_name?: string | null;
@@ -160,7 +161,8 @@ interface CloudContextValue {
   }) => Promise<CloudResult>;
   /**
    * Arm the whole chain in one tap: 10 leads a day, 10 cold emails a day,
-   * auto-send, production and the full autonomy mode.
+   * production and the full autonomy mode. Auto-send is left to the phase 6
+   * guard, which refuses it until 50 approved sends and clean days exist.
    */
   armPipeline: () => Promise<CloudResult>;
   /** Turn the loop's own send approval on or off, leaving everything else. */
@@ -818,11 +820,12 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
     setLastMessage(null);
 
     try {
+      // Auto-send is deliberately absent: the database refuses it until 50
+      // approved sends, no citation override and a clean breaker exist (phase 6).
       await cloudApi.updateCompanySettings(client, {
         discovery_enabled: true,
         email_enabled: true,
         production_enabled: true,
-        auto_send_outreach: true,
         daily_lead_cap: 10,
         daily_email_cap: 10,
       });
@@ -830,7 +833,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       await refresh();
 
       const detail =
-        'Pipeline armed: 10 leads a day, 10 cold emails a day, auto-send on, production and delivery on. Every send still needs a verified sender, room under the daily cap and no suppression; payments still need an accepted quote and Stripe confirmation.';
+        'Pipeline armed: 10 leads a day, 10 cold emails a day, production and delivery on. Auto-send stays off until 50 approved sends and clean days exist; drafts wait for your approval until then. Every send still needs a verified sender, room under the daily cap and no suppression; payments still need an accepted quote and Stripe confirmation.';
       setLastMessage(detail);
       return { ok: true, detail };
     } catch (error) {
@@ -884,6 +887,7 @@ export function CloudProvider({ children }: { children: React.ReactNode }) {
       payments_live?: boolean;
       stripe_live_mode?: boolean;
       auto_send_outreach?: boolean;
+      email_ramp_enabled?: boolean;
       lead_criteria?: string[];
       discovery_query?: string | null;
       sender_name?: string | null;

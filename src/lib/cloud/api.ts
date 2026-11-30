@@ -20,6 +20,7 @@ import type {
   CloudHealth,
   CloudJob,
   CloudLead,
+  CloudLeadFact,
   CloudLoopSnapshot,
   CloudMetrics,
   CloudOrder,
@@ -30,6 +31,7 @@ import type {
   CloudOutreachMessage,
   CloudCopyVariants,
   CloudScoreboard,
+  CloudSendRamp,
   CloudPaymentIntent,
   CloudQuote,
   CloudReadyLead,
@@ -289,6 +291,7 @@ export async function updateCompanySettings(
     payments_live: boolean;
     stripe_live_mode: boolean;
     auto_send_outreach: boolean;
+    email_ramp_enabled: boolean;
     daily_lead_cap: number;
     daily_email_cap: number;
     weekly_email_cap: number;
@@ -486,7 +489,7 @@ export async function loadOutreachMessages(
   const { data, error } = await client
     .from('outreach_messages')
     .select(
-      'id, lead_id, to_email, to_name, subject, body, status, created_at, approved_at, sent_at, failed_reason',
+      'id, lead_id, to_email, to_name, subject, body, status, variant, citations, fallback_reason, created_at, approved_at, sent_at, failed_reason',
     )
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -614,6 +617,37 @@ export async function loadEmailAllowance(client: SupabaseClient): Promise<CloudE
   const { data, error } = await client.rpc('email_send_allowance', { p_owner_id: ownerId });
   if (error) throw new Error(describeCloudError(error));
   return data as CloudEmailAllowance;
+}
+
+/**
+ * Phase 6: the controlled-sending ramp and what auto-send still needs. Read on
+ * its own, because the guard applies whether or not the ramp is switched on.
+ */
+export async function loadSendRamp(client: SupabaseClient): Promise<CloudSendRamp> {
+  const ownerId = await currentOwnerId(client);
+  const { data, error } = await client.rpc('email_ramp_state', { p_owner_id: ownerId });
+  if (error) throw new Error(describeCloudError(error));
+  return data as CloudSendRamp;
+}
+
+/**
+ * The facts behind a draft's citations, so the approval queue can show the
+ * sentence's evidence next to it. Owner-scoped by RLS on `lead_facts`.
+ */
+export async function loadDraftFacts(
+  client: SupabaseClient,
+  ids: string[],
+): Promise<CloudLeadFact[]> {
+  const unique = [...new Set(ids)].slice(0, 20);
+  if (unique.length === 0) return [];
+
+  const { data, error } = await client
+    .from('lead_facts')
+    .select('id, kind, value, source_url, fetched_at')
+    .in('id', unique);
+
+  if (error) throw new Error(describeCloudError(error));
+  return (data ?? []) as CloudLeadFact[];
 }
 
 /**

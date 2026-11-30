@@ -12,6 +12,7 @@ import { Screen } from '@/components/ui/Screen';
 import {
   cancelFollowUp,
   describeCloudError,
+  loadDraftFacts,
   loadFollowUps,
   scheduleFollowUp,
 } from '@/lib/cloud/api';
@@ -20,6 +21,7 @@ import {
   FOLLOW_UP_STATUS_LABEL,
   OUTREACH_STATUS_LABEL,
   type CloudFollowUp,
+  type CloudLeadFact,
   type CloudOutreachMessage,
   type OutreachStatus,
 } from '@/lib/cloud/types';
@@ -65,6 +67,7 @@ function relativeFromIso(iso: string | null): string {
 function MessageCard({
   message,
   leadName,
+  facts,
   expanded,
   onToggle,
   onApprove,
@@ -72,6 +75,8 @@ function MessageCard({
 }: {
   message: CloudOutreachMessage;
   leadName: string | null;
+  /** The stored facts behind this draft's citations, keyed by id. */
+  facts: Record<string, CloudLeadFact>;
   expanded: boolean;
   onToggle: () => void;
   onApprove: () => void;
@@ -134,6 +139,47 @@ function MessageCard({
         </View>
       ) : null}
 
+      {expanded && message.citations ? (
+        <View
+          style={{
+            gap: 4,
+            borderRadius: radius.md,
+            borderWidth: 1,
+            borderColor: `${colors.cyan}33`,
+            paddingHorizontal: spacing.md,
+            paddingVertical: spacing.sm,
+          }}
+        >
+          {(['opener', 'value'] as const).map((slot) => (
+            <View key={slot} style={{ gap: 2 }}>
+              <AppText variant="micro" style={{ letterSpacing: 0.6, color: colors.cyan }}>
+                {slot === 'opener' ? 'OPENER CITED FROM' : 'VALUE CITED FROM'}
+              </AppText>
+              {(message.citations?.[slot] ?? []).map((factId) => {
+                const fact = facts[factId];
+                return (
+                  <AppText
+                    key={`${slot}-${factId}`}
+                    variant="micro"
+                    style={{ letterSpacing: 0, color: fact ? colors.textMuted : colors.textDim }}
+                  >
+                    {fact
+                      ? `${fact.kind.toUpperCase()} · ${fact.value}`
+                      : 'a stored fact (not loaded yet)'}
+                  </AppText>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {expanded && message.fallback_reason ? (
+        <AppText variant="micro" style={{ letterSpacing: 0, color: colors.amber }}>
+          {`TEMPLATE COPY · ${message.fallback_reason}`}
+        </AppText>
+      ) : null}
+
       {message.failed_reason ? (
         <AppText variant="micro" style={{ color: colors.danger, letterSpacing: 0 }}>
           {message.failed_reason}
@@ -178,6 +224,7 @@ export default function OutreachScreen() {
   const router = useRouter();
 
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [facts, setFacts] = useState<Record<string, CloudLeadFact>>({});
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [followUps, setFollowUps] = useState<CloudFollowUp[]>([]);
   const [followUpBusy, setFollowUpBusy] = useState<string | null>(null);
@@ -206,6 +253,34 @@ export default function OutreachScreen() {
   const drafts = cloud.outreach.filter((message) => message.status === 'draft');
   const approved = cloud.outreach.filter((message) => message.status === 'approved');
   const history = cloud.outreach.filter((message) => !OPEN_STATUSES.includes(message.status));
+
+  /**
+   * Opening a draft also loads the facts it cites, so the owner can read the
+   * evidence beside the sentence before approving it. A failed read leaves the
+   * body readable and says the citations are not loaded; it never blocks review.
+   */
+  const toggleMessage = async (message: CloudOutreachMessage) => {
+    const next = expanded === message.id ? null : message.id;
+    setExpanded(next);
+    if (!next || !message.citations) return;
+
+    const ids = [...message.citations.opener, ...message.citations.value].filter(Boolean);
+    if (ids.length === 0) return;
+
+    const client = getSupabase();
+    if (!client) return;
+
+    try {
+      const rows = await loadDraftFacts(client, ids);
+      setFacts((current) => {
+        const merged = { ...current };
+        for (const row of rows) merged[row.id] = row;
+        return merged;
+      });
+    } catch {
+      // The approval queue stays usable; the card says the facts are not loaded.
+    }
+  };
 
   const approve = async (id: string) => {
     setApprovingId(id);
@@ -388,8 +463,9 @@ export default function OutreachScreen() {
                 key={message.id}
                 message={message}
                 leadName={leadName(message.lead_id)}
+                facts={facts}
                 expanded={expanded === message.id}
-                onToggle={() => setExpanded(expanded === message.id ? null : message.id)}
+                onToggle={() => void toggleMessage(message)}
                 onApprove={() => void approve(message.id)}
                 approving={approvingId === message.id}
               />
@@ -414,8 +490,9 @@ export default function OutreachScreen() {
                 key={message.id}
                 message={message}
                 leadName={leadName(message.lead_id)}
+                facts={facts}
                 expanded={expanded === message.id}
-                onToggle={() => setExpanded(expanded === message.id ? null : message.id)}
+                onToggle={() => void toggleMessage(message)}
                 onApprove={() => {}}
                 approving={false}
               />

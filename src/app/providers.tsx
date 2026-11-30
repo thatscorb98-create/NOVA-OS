@@ -14,8 +14,13 @@ import { FormField } from '@/components/ui/FormField';
 import { NeonButton } from '@/components/ui/NeonButton';
 import { Panel, SectionHeader } from '@/components/ui/Panel';
 import { Screen } from '@/components/ui/Screen';
-import { enqueueInboxCheck, loadEmailAllowance, saveEmailAccount } from '@/lib/cloud/api';
-import type { CloudEmailAllowance } from '@/lib/cloud/types';
+import {
+  enqueueInboxCheck,
+  loadEmailAllowance,
+  loadSendRamp,
+  saveEmailAccount,
+} from '@/lib/cloud/api';
+import type { CloudEmailAllowance, CloudSendRamp } from '@/lib/cloud/types';
 import { getSupabase } from '@/lib/cloud/client';
 import { getCloudConfig } from '@/lib/cloud/config';
 import { formatRelative } from '@/lib/time';
@@ -59,6 +64,7 @@ function randomSecret(): string {
 function OutboundControls() {
   const cloud = useCloud();
   const [allowance, setAllowance] = useState<CloudEmailAllowance | null>(null);
+  const [sendRamp, setSendRamp] = useState<CloudSendRamp | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -69,6 +75,11 @@ function OutboundControls() {
       setAllowance(await loadEmailAllowance(client));
     } catch {
       setAllowance(null);
+    }
+    try {
+      setSendRamp(await loadSendRamp(client));
+    } catch {
+      setSendRamp(null);
     }
   }, []);
 
@@ -89,6 +100,27 @@ function OutboundControls() {
       patch.weekly_email_cap !== undefined
         ? `Weekly limit saved: ${patch.weekly_email_cap}.`
         : `Daily limit saved: ${patch.daily_email_cap}.`,
+    );
+    await reload();
+  };
+
+  /**
+   * The ramp is opt-in. With it on, the daily cap is the lower of the owner's
+   * number and the step the send history has earned: 5, then 10, then 20.
+   */
+  const setRampEnabled = async (enabled: boolean) => {
+    setBusy('ramp');
+    setNote(null);
+    const result = await cloud.updateSettings({ email_ramp_enabled: enabled });
+    setBusy(null);
+    if (!result.ok) {
+      setNote(result.error ?? 'Could not save the ramp setting.');
+      return;
+    }
+    setNote(
+      enabled
+        ? 'Ramp on. The daily cap is now the lower of your cap and the ramp step, which rises with clean days.'
+        : 'Ramp off. Your daily cap applies as typed.',
     );
     await reload();
   };
@@ -181,6 +213,43 @@ function OutboundControls() {
             />
           ))}
         </View>
+
+        <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+          CONTROLLED SENDING RAMP
+        </AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+          <Chip
+            label="Ramp on"
+            color={colors.emerald}
+            active={Boolean(sendRamp?.enabled)}
+            onPress={() => void setRampEnabled(true)}
+          />
+          <Chip
+            label="Ramp off"
+            color={colors.textDim}
+            active={!sendRamp?.enabled}
+            onPress={() => void setRampEnabled(false)}
+          />
+        </View>
+        <StatusLine
+          label="Ramp step"
+          ok={Boolean(sendRamp?.cleanDays)}
+          detail={
+            sendRamp
+              ? `${sendRamp.step}/day · ${sendRamp.cleanDays} clean day(s) · ${sendRamp.approvedSends} approved send(s)`
+              : 'No ramp read yet.'
+          }
+        />
+        <AppText
+          variant="micro"
+          style={{ letterSpacing: 0.3, color: sendRamp?.autoSendReady ? colors.success : colors.amber }}
+        >
+          {sendRamp
+            ? sendRamp.autoSendReady
+              ? 'AUTO-SEND MAY BE ARMED: 50 APPROVED SENDS, NO OVERRIDE, A CLEAN BREAKER'
+              : `AUTO-SEND LOCKED BY THE SERVER · NEEDS ${sendRamp.missing.join(', ').toUpperCase()}`
+            : 'AUTO-SEND READINESS UNKNOWN'}
+        </AppText>
 
         <StatusLine
           label="Deliverability (30 days)"
