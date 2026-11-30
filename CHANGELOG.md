@@ -2,6 +2,307 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.14.0] — 2026-11-30
+
+Twenty-sixth Android release (`versionCode` 26). Autonomy roadmap **phase 1 — end-to-end
+rehearsal harness** and **phase 2 — measurement layer**. Evidence:
+`docs/phase-1-rehearsal-harness.md`, `docs/phase-2-measurement.md`.
+
+### Added
+
+- **Rehearsal harness.** `audit_runs` gains `kind` (`dry_run` | `rehearsal`), a stage cursor,
+  `next_action`, the seed addresses and a `waiting` status; `dry_run = (kind = 'dry_run')` keeps the
+  phase 9 audit honest. `start_rehearsal_run` creates two `is_test` seed leads from the
+  owner-controlled domain and refuses to start before the compliance footer is set.
+- **`rehearsal.run`** walks one stage per job: lead, research, verify, draft, send, placement,
+  reply, inbox, reply draft, quote, checkout, payment, production, QA, delivery, report. It stops
+  with `waiting` on the human steps and resumes from the app.
+- **Placement recording.** `record_rehearsal_placement` lets the owner mark inbox, spam or missing
+  per seed provider; `missing` fails the run and only the owner can call it.
+- **Rehearsal screen.** System → Cloud → **Run a rehearsal**: start a run, watch each stage,
+  record placement, continue after each manual step.
+- **Phase ledger backup.** `docs/autonomy-phase-ledger.md` mirrors the autonomy phase table so a
+  compacted session can recover the plan and its status from the repository itself.
+
+- **Scoreboard (phase 2).** `scoreboard()` returns the funnel with raw `n`, 30-day deliverability,
+  cost (`provider_calls`, `ai_ledger`, `owner_minutes`), health and a verified-revenue-minus-costs
+  headline. `is_test` is excluded from every count, a zero denominator returns `null` rather than
+  0%, and any rate is withheld until the step before it has 30 rows
+  (`src/lib/cloud/scoreboard-math.ts`). System → **Scoreboard**.
+- **Cost tables.** `discovery_runs.provider_calls`, `orders.owner_minutes` and `ai_ledger`
+  (reserved → settled, owner-readable, service-writable) are in place for phase 3 to spend against.
+
+### Notes
+
+- The phase 1 exit test (both seed providers, then one owner-run live payment and hand refund) has
+  not been run. The phase 2 SQL has not been executed: this workspace has no Postgres and no
+  Supabase CLI, so it is written and reviewed but unrun. `payments_live`, `stripe_live_mode` and
+  `auto_send_outreach` remain off.
+- Checked this round: `deno check`, `npm run typecheck`, the rehearsal and scoreboard unit tests, the
+  full Deno suite (71 tests) and an Android Expo export.
+
+## [0.13.0] — 2026-11-30
+
+Twenty-fifth Android release (`versionCode` 25). Autonomy roadmap **phase 0 — safety
+baseline**. Evidence page: `docs/phase-0-safety-baseline.md`.
+
+### Added
+
+- **Compliance footer.** `business_settings` gains `sender_name`, `postal_address` and `reply_to`.
+  The sender name and a real postal address are required: `relay.send_email` and `relay.auto_send`
+  refuse every cold email without both. The footer is appended by code at send time, once, and the
+  STOP line is added when a body lacks it. Company has a **Compliance footer** panel that saves the
+  three fields and says plainly whether cold email may pass the gate.
+- **List-Unsubscribe.** Sends carry `List-Unsubscribe: <mailto:…?subject=unsubscribe>` and
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click` when a reply-to address is set. AgentMail's
+  acceptance of the headers is unproven; a rejection fails the send visibly.
+- **Deliverability breaker.** `email_send_allowance` now reads the trailing 30-day bounce rate and
+  complaint count and trips on any complaint, or on a bounce rate over 3% once 10 sends are in the
+  window. The worker stores the reason in `email_breaker` and one blocked `company_cycles` row per
+  day. Providers → Outbound limits shows the numbers.
+- **Freshness gate.** A first-touch draft whose newest evidence is older than 7 days is not sent; the
+  refusal names the age and `sentinel.verify_lead` is queued once per lead per day.
+- **Geography gate.** Cold email only goes to a lead inside `geography[]`; with no areas configured the
+  default is the United States. Replies and follow-ups are exempt.
+- **`is_test`** on `leads`, `deals`, `outreach_messages` and `orders`, copied through from the lead.
+  `nova_conversion_metrics` and the breaker exclude test rows.
+
+### Changed
+
+- `business_health` returns `sender_name`, `postal_address`, `reply_to`, `geography`, `industries` and
+  `weekly_email_cap`, so the app can show what the gate will enforce.
+- `sendEmail` accepts a `headers` object for the unsubscribe headers.
+
+### Notes
+
+- Suppression was already checked at draft and send time; phase 0 keeps both checks and tests the send
+  side explicitly.
+- The `search` edge function is kept: the app's chat search calls it, while discovery calls
+  `_shared/providers/search.ts` directly.
+- 18 new unit tests pass (`deno test supabase/functions/tests/phase0_safety_test.ts`). A pre-existing
+  failure in `supabase/tests/phase9_policy_test.ts` ("discovery already attempted today is not work
+  again") also fails on the previous commit and is untouched here.
+
+## [0.12.0] — 2026-11-30
+
+Twenty-fourth Android release (`versionCode` 24).
+
+### Added
+
+- **Start here card** on the Company screen: it reads the stored settings and names the single next
+  step (price a service → start the engine → let the loop find leads → read the first reply), shows
+  which steps are already done, and puts Pipeline, Outreach, Quotes, Finance, Studio and Delivery one
+  tap away. A step is only marked done when the stored state says so.
+- The owner's autonomy roadmap is now in the repository as
+  `docs/Local-Reach-Workshop-Autonomy-Roadmap.md`, with its phase table mirrored in `AGENTS.md`, so it
+  survives compaction and is read at the start of every session.
+
+### Changed
+
+- Company no longer repeats six navigation buttons in three rows inside the discovery panel; the
+  Start here card is the single place to move between screens.
+- “Arm the pipeline · 10 a day” is now “Quick start · 10 a day”, and both engine panels say that quick
+  start and Start engine are the same engine with different caps.
+- Home's shortcut row now leads with **Company** (previously Mail), next to Mail and Limits.
+
+## [0.11.0] — 2026-11-29
+
+Twenty-third Android release (`versionCode` 23).
+
+### Added
+
+- **Reply inbox polling** (`closer.check_inbox`): reads the AgentMail inbox and records replies through
+  the same `record_email_event` function the webhook uses, so intent, suppression and deal-stage moves
+  stay identical. It only matches on a provider `in_reply_to`, never on the sender, skips its own
+  outbound copies, skips replies already recorded (webhook or poll), and never sends. The scheduler
+  queues it every ten minutes while the company is not paused.
+- **Weekly email cap**: `business_settings.weekly_email_cap` (rolling seven days, default 100) enforced
+  in the send gate next to the daily cap, so `relay.send_email` and `relay.auto_send` both respect it.
+- **`email_send_allowance`**: one server function returning both caps, both counts, remainders, whether
+  sending is allowed and the reason. The send gate and the app read the same answer.
+- **Providers → Outbound limits and inbox**: today's and the week's send usage, one-tap daily/weekly
+  cap changes, the last inbox check and a "Check inbox now" action.
+- Five unit tests for the inbox rules (16 in total with scoring and verification).
+
+## [0.10.0] — 2026-11-29
+
+Twenty-second Android release (`versionCode` 22).
+
+### Added
+
+- **Agent activity timeline** (`/activity`, from Agents or the Home operations feed): every queued
+  action and every NOVA decision, newest first. Tap one to open what it touched — the drafted email
+  with its full body, the outreach that was sent, the lead that was found, the score with its
+  reasons, or the lead check that rejected a page — plus the log lines that job wrote.
+- **SENTINEL lead verification** (`sentinel.verify_lead`) between discovery and research. It reads the
+  page again and rejects parked domains, listicles, blogs, directory pages, thin pages and pages
+  with no business evidence. Unreadable pages are stored as unverified, never as a pass.
+- **Verification on the lead**: `verified`, `verification` and `verification_reason`, shown on the
+  Company list and in the activity detail. Scoring refuses to score a rejected lead.
+- **Leads found by a search**: `discovered_by_job_id` ties each business to the discovery job that
+  returned it, so one action's results can be listed.
+- Unit tests for verification (5) alongside the scoring tests; 11 in total.
+
+## [0.9.0] — 2026-11-29
+
+Twenty-first Android release (`versionCode` 21).
+
+### Added
+
+- **Profit Engine panel** on Company: start/stop, daily lead cap (1–200), qualification threshold
+  presets, the criteria the run should look for, an optional free-text search focus, and a dashboard
+  of leads, emails, replies, closed deals, revenue, costs and cost-per-closed-deal.
+- **Prospect criteria** (`business_settings.lead_criteria`): outdated site, unanswered reviews, no
+  booking/AI offer. They shape the discovery query and add points to the score — but only when the
+  signal was actually observed. Review counts need a Google Places key, so that signal is stored as
+  unknown rather than guessed.
+- **Observed signals on each lead** (`leads.signals`), shown as chips: OUTDATED SITE, NO BOOKING,
+  REVIEWS UNKNOWN.
+- **Conversion metrics** (`nova_conversion_metrics`): reply rate, close rate and quote→paid rate over
+  seven days, with real counts behind them. A ratio with no denominator reads as a dash, not 0%.
+- **Discovery fills the cap**: the loop now queues one search per cycle until the day's cap is met
+  instead of one batch per day, with a run budget so a duplicate-heavy provider cannot burn the
+  budget, then sleeps until the next UTC day.
+- **Unit tests** for scoring and criteria (`supabase/functions/tests/scoring_test.ts`, 6 tests).
+- Profit Engine strip on Home with leads today, emails and revenue over seven days.
+
+### Changed
+
+- Score threshold now defaults to 70 and the daily lead cap to 100 for new owners; the rubric was
+  re-weighted to 100 with a new 8-point criteria category.
+
+## [0.8.0] — 2026-11-29
+
+Twentieth Android release (`versionCode` 20).
+
+### Added
+
+- **The pipeline is one chain now.** Company has an Autopilot Pipeline card: arm it and the worker
+  runs 10 new leads → 10 cold emails → replies → offer with an acceptance link → Stripe payment
+  link → production, QA and delivery. Each stage still keeps its own gate; the loop only decides
+  which stage runs next, one step per cycle, and records the decision.
+- **Auto-send** (`auto_send_outreach`). The owner can let the loop approve the drafts it wrote.
+  `relay.auto_send` re-reads the switch, the mode, the email toggle, the daily cap, suppression and
+  the verified sender before approving, then sends through the same `relay.send_email` gates.
+- **An offer in writing.** When a reply reads as interest or a question, CLOSER writes the offer
+  from the enabled, priced catalog entry, stores a `sent` quote, mints a signed acceptance link and
+  puts it in the reply. With no price it says so instead of inventing a figure.
+- **The payment link.** `relay.send_checkout` opens (or reuses) the Stripe checkout for an accepted
+  quote and emails it. `nova_pipeline_snapshot` tells the loop when that is waiting, and the
+  scheduler now wakes for it.
+
+### Fixed
+
+- Lead confidence is no longer a blank dash. Unscored leads read `NOT SCORED YET`, and stored
+  values read `40% · MEDIUM` with the percentage coerced from the numeric column.
+- A lead request now drains the queue in passes, so the research and scoring jobs it queues are
+  actually executed instead of being left for later.
+- `business_health` returns `stripe_live_mode` and `auto_send_outreach`; the Providers screen was
+  reading a field that was never sent.
+
+## [0.7.3] — 2026-11-29
+
+Nineteenth Android release (`versionCode` 19).
+
+### Added
+
+- **"Add 100 leads" is now a real action.** Company has a lead request card. Asking for a number
+  arms discovery, sets the daily lead cap to that number, queues one search run per twenty leads
+  (each with a different real query, because repeating one query returns the same results and the
+  dedupe index skips them) and asks the worker for a first batch. Chat does the same through a new
+  `request_leads` tool, so "let's add 100 leads to the register" queues the work instead of
+  explaining why it cannot. The result reports exactly what was queued; leads appear in the
+  register only as the worker keeps real search results, and a missing search provider still
+  surfaces as the run's error rather than invented businesses.
+- **A navigation legend.** The tab bar has a Menu button that opens a sheet listing every screen,
+  grouped into Command, Company, Workspace and Cloud, with the current screen marked. Pipeline,
+  quotes, finance, delivery and studio are one tap away instead of three levels deep.
+
+### Changed
+
+- The Projects tab is now the **Company** tab, and it opens the full company screen (discovery,
+  leads, catalog). Projects moved to the Command Center with create, memory and delete actions.
+  `/company` is no longer a pushed stack screen, so it keeps the tab bar.
+
+## [0.7.2] — 2026-11-29
+
+Eighteenth Android release (`versionCode` 18).
+
+### Fixed
+
+- **A cycle that did nothing no longer reads as work done.** The Command Center feed shows job rows,
+  and a job that chose the next action reports `SUCCEEDED` even when the chosen action was `idle`
+  (discovery off, nothing due) or `blocked`. Home now shows the latest `company_cycles` row — status,
+  decision and the recorded reason — plus leads used against the daily cap and the number of
+  discovery runs today, so a no-op cycle says why it was a no-op.
+- **Mail names both gates.** The header showed `EMAIL OFF` while the sender row read `confirmed ·
+  enabled`, because that row is the AgentMail mailbox and not the company-wide `email_enabled`
+  switch. Mail now prints `EMAIL SWITCH OFF` and `SENDER … · MAILBOX ENABLED` separately, explains
+  that they differ, and offers "Turn email on" to set the switch from the screen that reports it.
+- **NOVA stops calling the cloud company empty.** Chat runs on the phone and its tools cannot reach
+  the cloud company database, so a request to add leads was answered with "your workspace is empty".
+  NOVA's instructions now say where the register and leads actually live and give the real route:
+  arm discovery in Company, then run a cycle in Cloud, with the one-discovery-run-per-day limit and
+  the daily lead cap stated.
+
+## [0.7.1] — 2026-11-29
+
+Seventeenth Android release (`versionCode` 17).
+
+### Fixed
+
+- **The autopilot workflow exists on GitHub now.** `.github/workflows/nova-autopilot.yml` was only
+  in the local checkout, so Providers → "Open autopilot workflow" opened a blank 404 page and the
+  five-minute schedule never called the scheduler at all. The file is published, so the button opens
+  the workflow and the cron tick can run.
+- **A paused company no longer looks like a stopping cycle.** `autonomy_mode` starts as `paused`, and
+  a paused company records every cycle as `paused` and does no work, so "Run cycle now" seemed to
+  pause itself. Providers → Autopilot now reports the company mode, offers "Resume autopilot
+  (Intelligence)", and a run while paused lifts the pause to Intelligence first and says so in the
+  result.
+
+## [0.7.0] — 2026-11-29
+
+Sixteenth Android release (`versionCode` 16).
+
+### Added
+
+- **Streaming replies.** The chat now reads the model's server-sent events, so the answer appears
+  while it is written instead of after the whole request. A stream that fails before its first
+  token is retried once without streaming, so a device without a readable body still answers.
+- **Live web search.** New `web_search` tool on NOVA and every specialist. It calls a
+  user-authenticated Supabase function (`search`) that holds the provider key, so
+  `TAVILY_API_KEY`/`BRAVE_SEARCH_API_KEY` never reach the phone. Results come back as titles, URLs
+  and snippets, and the agent is told to cite them and to say when search failed.
+- **File access.** The paperclip in the chat picks up to three text files from the device, keeps the
+  text on the owner's own message, and exposes `list_files` / `read_file` so the agent reads exactly
+  the file it needs instead of every prompt carrying it. Files are never uploaded.
+
+## [0.6.9] — 2026-11-29
+
+Fifteenth Android release (`versionCode` 15).
+
+### Added
+
+- **Generate the scheduler secret on the phone.** Providers → Autopilot now makes a
+  `WORKER_SECRET` in the app (32 random bytes from `expo-crypto`, shown as 64 hex characters) with
+  a copy button, plus the three destinations it has to reach: the GitHub repository secret, the
+  Supabase function secret via the deploy workflow, and the AgentMail webhook's `x-worker-secret`
+  header. The value is shown once and never stored on the device, so a phone-only owner no longer
+  needs `openssl` or a terminal.
+
+## [0.6.8] — 2026-11-29
+
+Fourteenth Android release (`versionCode` 14).
+
+### Fixed
+
+- **Cloud setup rejected a valid Publishable key.** The connection test called `GET /rest/v1/`,
+  which Supabase accepts only for secret keys, so a correct `sb_publishable_…` key answered 401
+  and the values could not be saved. The test now calls `GET /auth/v1/health`, which accepts
+  publishable and legacy anon keys and touches no table, and it shows the gateway's own message
+  when a key really is refused.
+
 ## [0.6.7] — 2026-11-28
 
 Thirteenth Android release (`versionCode` 13).

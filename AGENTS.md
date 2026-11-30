@@ -11,6 +11,36 @@ Phase numbers in that file are authoritative. Some older pages under `docs/`
 use the repository's earlier labels for the replies/pipeline work and for
 delivery tracking; do not renumber the roadmap to match them.
 
+## The owner's autonomy roadmap
+
+A second roadmap arrived from the owner on 2026-11-30:
+[`docs/Local-Reach-Workshop-Autonomy-Roadmap.md`](docs/Local-Reach-Workshop-Autonomy-Roadmap.md).
+It covers what the older roadmap did not: the cold-email safety baseline, the
+end-to-end rehearsal harness, the measurement layer, a server-side model gateway
+and guarded outreach copy. Read it after the build roadmap and treat both as the
+plan of record — the older file for features, this one for safety, measurement
+and model work.
+
+| Autonomy roadmap phase | Status |
+| --- | --- |
+| 0 — Safety baseline (`is_test`, compliance fields, `List-Unsubscribe`, bounce/complaint breaker, freshness and geography gates, resolve the `search` function) | **Done 2026-11-30 (0.13.0).** Gates enforced in `relay.send_email`/`relay.auto_send`; 18 unit tests pass; `List-Unsubscribe` unproven against the live provider. Evidence: `docs/phase-0-safety-baseline.md` |
+| 1 — End-to-end rehearsal harness | **Built 2026-11-30; not proven.** `rehearsal.run` walks one stage per job through the real handlers (research, verify, draft, send), stops with `waiting` on the human steps (placement, reply, test payment) and verifies the sales/production stages against real rows; `missing` placement fails, `blocked` never passes, `stripe_live_mode` fails immediately. Exit test (both seed providers plus the owner's live payment and hand refund) not run yet; the rehearsal screen's APK has not been built. Evidence: `docs/phase-1-rehearsal-harness.md` |
+| 2 — Measurement layer and Scoreboard | **Built 2026-11-30; SQL not executed.** `scoreboard()` returns funnel (raw n), 30-day deliverability, cost (`provider_calls`, `ai_ledger`, `owner_minutes`), health and headline; `is_test` excluded everywhere; rates withheld under n = 30 in `src/lib/cloud/scoreboard-math.ts`. 9 unit tests and `tsc` pass; the SQL has no database here to run against. Evidence: `docs/phase-2-measurement.md` |
+| 3 — Server-side model gateway with budget enforcement | **Next thing to build** |
+| 4 — Lead analyst and service matcher | Not started |
+| 5 — Guarded, A/B-tested outreach copy | Not started |
+| 6 — Controlled live sending | Not started |
+| 7 — Autonomous reply handling and deal securing | Not started |
+| 8 — Autonomy ramp | Not started |
+| 9 — Delivery quality | Not started |
+
+Update this table in the same way as the phase table below. Phases 1 and 2 are built but their exit tests are outstanding, so phase 3 (the server-side model gateway) is next; every phase's live gate remains a prerequisite for any live
+send: `payments_live`, `stripe_live_mode` and
+`auto_send_outreach` stay false until the owner flips them after an exit test.
+
+A backup of this phase table, kept outside the repo's git history so a compacted
+session can still find it, lives at `docs/autonomy-phase-ledger.md`.
+
 ## Saved commands
 
 [`docs/agent-playbook.md`](docs/agent-playbook.md) holds the commands that were
@@ -34,6 +64,7 @@ Last updated 2026-11-28.
 | 7 — Delivery and retention | Done; private links, delivery email, revision re-production, receipt/review/recurring retention, customer revisions from the link, revocation and history | `docs/phase-7-delivery.md` |
 | 8 — Autonomous company loop | Done; scheduler-driven `nova.orchestrate`, one gated action per cycle, company-cycle checkpoints and the AI spending cap | `docs/phase-8-autonomy.md` |
 | 9 — Audit and dry-run | **Started; dry-run audit built and verified locally. In-app Supabase setup added. Controlled live run still blocked: the project's schema/functions are not deployed and search, email and Stripe keys are missing.** | `docs/phase-9-audit.md` |
+| 13 — Reply inbox polling and weekly send limit (feature batch) | Done; `closer.check_inbox` records replies through the webhook's own function and a rolling seven-day email cap is enforced by the send gate. `deno test` 16/16 and `tsc` pass; the inbox read has not been called against a live inbox. | `docs/phase-13-inbox-loop-and-weekly-cap.md` |
 
 Update this table when a phase completes. A phase is done only when its
 checks were actually executed and its evidence page exists.

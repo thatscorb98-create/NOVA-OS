@@ -42,12 +42,22 @@ export interface CloudSettings {
   daily_email_cap: number;
   max_concurrency: number;
   score_threshold: number;
+  /** Prospect criteria the engine searches for and rewards. */
+  lead_criteria: string[];
+  /** Optional free-text discovery query that replaces the industry/area seed. */
+  discovery_query: string | null;
   ai_budget_cents: number;
   ai_spend_cents: number;
   email_enabled: boolean;
+  /** Phase 0 compliance footer. Empty values block every cold email. */
+  sender_name: string | null;
+  postal_address: string | null;
+  reply_to: string | null;
   production_enabled: boolean;
   payments_live: boolean;
   stripe_live_mode: boolean;
+  /** The owner let the loop approve the outreach it wrote. */
+  auto_send_outreach: boolean;
   updated_at: string;
 }
 
@@ -78,6 +88,10 @@ export interface CloudJob {
   created_at: string;
   finished_at: string | null;
   last_error: string | null;
+  /** What the agent was given: leadId, messageId, quoteId, jobId, … */
+  payload: Record<string, unknown> | null;
+  /** What the agent reported back when it finished. */
+  result: Record<string, unknown> | null;
 }
 
 export interface CloudEvent {
@@ -86,6 +100,34 @@ export interface CloudEvent {
   level: 'debug' | 'info' | 'warn' | 'error';
   message: string;
   created_at: string;
+  /** The job this log line belongs to, so the activity screen can show steps. */
+  job_id: string | null;
+  agent_id: string | null;
+  data: Record<string, unknown> | null;
+}
+
+/** The one server-side answer to "may this company send email right now?". */
+export interface CloudEmailAllowance {
+  dailyCap: number;
+  weeklyCap: number;
+  sentToday: number;
+  sentThisWeek: number;
+  remainingToday: number;
+  remainingThisWeek: number;
+  senderNameSet?: boolean;
+  postalAddressSet?: boolean;
+  /** Trailing 30-day deliverability, computed by email_send_allowance. */
+  breaker?: {
+    tripped: boolean;
+    bounceRate: number;
+    bounces: number;
+    complaints: number;
+    samples: number;
+    windowDays: number;
+    reason: string | null;
+  } | null;
+  allowed: boolean;
+  reason: string | null;
 }
 
 export interface CloudResult {
@@ -109,6 +151,14 @@ export interface CloudLead {
   recommended_service: string | null;
   recommended_service_key: string | null;
   score_breakdown: Record<string, unknown> | null;
+  /** What research observed on this lead's site. null means not observed. */
+  signals: Record<string, boolean | null> | null;
+  /** The discovery job that returned this business. */
+  discovered_by_job_id: string | null;
+  /** SENTINEL: true = business page, false = rejected, null = could not check. */
+  verified: boolean | null;
+  verification: Record<string, unknown> | null;
+  verification_reason: string | null;
   discovered_at: string;
   qualified_at: string | null;
 }
@@ -147,11 +197,44 @@ export interface CloudCompanySettings {
   email_enabled: boolean;
   production_enabled: boolean;
   payments_live: boolean;
+  auto_send_outreach: boolean;
   daily_lead_cap: number;
   daily_email_cap: number;
   score_threshold: number;
+  lead_criteria: string[];
+  discovery_query: string | null;
   industries: string[];
   geography: string[];
+}
+
+export type LeadCriterion = 'outdated_site' | 'unanswered_reviews' | 'no_ai_offer';
+
+/**
+ * The Profit Engine dashboard. Every figure is a count over real rows; a ratio
+ * is null when its denominator is zero, so the app can say "no sends yet"
+ * instead of showing a confident 0%.
+ */
+export interface CloudMetrics {
+  day: string;
+  leads_today: number;
+  leads_week: number;
+  leads_total: number;
+  qualified_total: number;
+  emails_sent_today: number;
+  emails_sent_week: number;
+  replies_week: number;
+  quotes_sent_week: number;
+  quotes_accepted_week: number;
+  deals_won_week: number;
+  orders_week: number;
+  revenue_cents_week: number;
+  revenue_cents_total: number;
+  cost_cents_week: number;
+  cost_cents_total: number;
+  reply_rate: number | null;
+  close_rate: number | null;
+  quote_close_rate: number | null;
+  computed_at: string;
 }
 
 export type OutreachStatus =
@@ -608,8 +691,14 @@ export const PRODUCTION_STATUS_LABEL: Record<ProductionStatus, string> = {
 
 /* -------------------------------------------------------------- Phase 9 audit */
 
-export type AuditRunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'blocked';
-export type AuditCheckStatus = 'pass' | 'fail' | 'blocked';
+export type AuditRunStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting'
+  | 'passed'
+  | 'failed'
+  | 'blocked';
+export type AuditCheckStatus = 'pass' | 'fail' | 'blocked' | 'waiting';
 
 export interface CloudAuditCheck {
   key: string;
@@ -623,6 +712,15 @@ export interface CloudAuditRun {
   id: string;
   status: AuditRunStatus;
   dry_run: boolean;
+  /** 'dry_run' for the phase 9 audit, 'rehearsal' for the phase 1 harness. */
+  kind?: 'dry_run' | 'rehearsal';
+  /** The stage the rehearsal runner will execute next. */
+  stage?: string | null;
+  /** The step only the owner can do, phrased for the app. */
+  next_action?: string | null;
+  lead_domain?: string | null;
+  seed_gmail?: string | null;
+  seed_outlook?: string | null;
   checks: CloudAuditCheck[];
   summary: Record<string, unknown>;
   started_at: string | null;
@@ -633,9 +731,69 @@ export interface CloudAuditRun {
 export const AUDIT_STATUS_LABEL: Record<AuditRunStatus, string> = {
   queued: 'QUEUED',
   running: 'RUNNING',
+  waiting: 'WAITING ON YOU',
   passed: 'PASSED',
   failed: 'FAILED',
   blocked: 'BLOCKED',
+};
+
+/* ------------------------------------------------- Autonomy phase 2 scoreboard */
+
+export interface ScoreboardStage {
+  stage: string;
+  n: number;
+}
+
+export interface CloudScoreboard {
+  generated_at: string;
+  funnel: ScoreboardStage[];
+  deliverability: {
+    window_days: number;
+    bounced: number;
+    complained: number;
+    bounce_pct: number | null;
+    complaint_pct: number | null;
+    suppressed: number;
+  };
+  cost: {
+    revenue_cents: number;
+    refund_cents: number;
+    expenses_cents: number;
+    ai_cents: number;
+    provider_calls: number;
+    leads: number;
+    orders: number;
+    owner_minutes: number;
+    cost_per_lead_cents: number | null;
+    cost_per_order_cents: number | null;
+    revenue_per_owner_hour_cents: number | null;
+  };
+  health: {
+    cycles_7d: Record<string, number>;
+    jobs_30d: { kind: string; total: number; failed: number; failed_pct: number }[];
+    worker: { last_seen_at: string | null; gap_seconds: number | null; alive: boolean };
+  };
+  headline: {
+    verified_revenue_cents: number;
+    costs_cents: number;
+    net_cents: number;
+    owner_minutes: number;
+    cents_per_owner_minute: number | null;
+  };
+}
+
+/** Rates are only shown once the sample is big enough to mean something. */
+export const SCOREBOARD_MIN_SAMPLE = 30;
+
+export const FUNNEL_LABELS: Record<string, string> = {
+  sent: 'Sent',
+  delivered: 'Delivered',
+  replied: 'Replied',
+  positive_reply: 'Positive reply',
+  quote_sent: 'Quote sent',
+  quote_accepted: 'Quote accepted',
+  paid: 'Paid',
+  delivered_final: 'Delivered',
 };
 
 export const AUTONOMY_MODES: { key: AutonomyMode; label: string; note: string }[] = [

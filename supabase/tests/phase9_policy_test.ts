@@ -124,6 +124,10 @@ Deno.test('every send gate fails closed', () => {
     sentToday: 0,
     dailyCap: 20,
     providerConfigured: true,
+    // Phase 0: a send without the compliance footer is refused, so an "open"
+    // gate now includes the sender and the postal address.
+    senderName: 'Sam Owner',
+    postalAddress: '1 High Street, Leeds LS1 1AA',
   };
 
   assert(sendBlockedReason(open) === null, 'an open gate was blocked');
@@ -196,9 +200,20 @@ Deno.test('discovery is work but not urgent', () => {
   assert(urgency.work && !urgency.urgent, 'discovery should wait for the idle backoff');
 });
 
-Deno.test('discovery already attempted today is not work again', () => {
-  const urgency = loopUrgency(snapshot({ discoveryEnabled: true }, { discoveryToday: 1 }));
-  assert(!urgency.work, 'discovery was requested twice on the same UTC day');
+Deno.test('discovery stops once the daily lead cap is filled', () => {
+  // Phase 11 replaced "one discovery run per UTC day" with "discovery until the
+  // lead cap is met": the Profit Engine fills the cap across consecutive runs
+  // and the loop pauses by itself at the cap. `discoveryToday` is historical
+  // reporting and no longer gates the loop, so the cap is what this pins.
+  const filled = loopUrgency(
+    snapshot({ discoveryEnabled: true, dailyLeadCap: 25 }, { discoveryToday: 3, leadsToday: 25 }),
+  );
+  assert(!filled.work, 'discovery kept running after the daily lead cap was filled');
+
+  const roomLeft = loopUrgency(
+    snapshot({ discoveryEnabled: true, dailyLeadCap: 25 }, { discoveryToday: 1, leadsToday: 10 }),
+  );
+  assert(roomLeft.work && !roomLeft.urgent, 'discovery should continue while the cap has room');
 });
 
 Deno.test('approved mail behind a closed email gate is not polled every minute', () => {

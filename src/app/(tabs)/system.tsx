@@ -252,6 +252,24 @@ export default function SystemScreen() {
               />
             </View>
           </View>
+          <View style={{ marginTop: spacing.sm, flexDirection: 'row', gap: spacing.sm }}>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                label="Rehearsal"
+                icon="flask-outline"
+                variant="ghost"
+                onPress={() => router.push('/rehearsal')}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <NeonButton
+                label="Scoreboard"
+                icon="stats-chart-outline"
+                variant="ghost"
+                onPress={() => router.push('/scoreboard')}
+              />
+            </View>
+          </View>
         </Panel>
       </FadeInView>
 

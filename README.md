@@ -151,7 +151,7 @@ npx eas-cli@latest build --platform android --profile preview
 | --- | --- |
 | App name | NOVA OS |
 | Package | `com.novaos.app` |
-| Version / code | `0.6.7` / `13` (`versionCode` in `app.json`) |
+| Version / code | `0.14.0` / `26` (`versionCode` in `app.json`) |
 | Permissions | `INTERNET`, `VIBRATE` — nothing else is requested |
 | Icon | 512×512 (above every Android density bucket), plus adaptive foreground and monochrome layers on `#04050A` |
 | Splash | Generated mark on `#04050A`, 220 px wide, dark mode identical |
@@ -354,6 +354,66 @@ service, and cannot spend past `ai_budget_cents`. A closed email or production
 switch records a blocked cycle with the reason instead of working around it.
 Cloud shows the live counts, the AI budget, the last decisions and a button to
 run a cycle now; the company-mode chips pause it.
+
+### Reply inbox and outbound limits (Phase 13)
+
+Replies arrive two ways, and both write through the same `record_email_event`
+function: the AgentMail webhook, and the `closer.check_inbox` job the scheduler
+queues every ten minutes. The poll only attaches a reply to one of our sends when
+the provider's `in_reply_to` matches a stored `provider_message_id`; a message it
+cannot match is counted and left alone. It never sends.
+
+Two hard limits stand in front of every send: `daily_email_cap` and
+`weekly_email_cap` (rolling seven days, default 100). One server function,
+`email_send_allowance`, answers whether the company may send right now; the send
+gate and the app's Providers panel both read it. Providers → **Outbound limits and
+inbox** shows today's and the week's usage, sets both caps, and queues an inbox
+check. Pausing the company, or switching email off, still blocks everything.
+
+### Compliance baseline (autonomy phase 0)
+
+Nothing cold leaves the building without a footer. `business_settings.sender_name`
+and `postal_address` are required by the send gate, and the server appends the
+STOP line plus the name and address at send time — a draft never carries them.
+Company → **Compliance footer** saves all three fields (sender, address, reply-to)
+and says whether cold email may pass.
+
+Three more gates stand in front of a first-touch send: the lead has to be inside
+`geography[]` (the United States when no areas are set), its newest evidence has
+to be at most seven days old (a stale draft is held and `sentinel.verify_lead` is
+re-queued), and the trailing 30-day deliverability has to be clean — any spam
+complaint, or a bounce rate over 3% once ten sends are in the window, pauses
+every send and records the reason in `email_breaker` and `company_cycles`.
+
+`is_test` on leads, deals, outreach messages and orders keeps rehearsal data out
+of every metric and out of the breaker. Sends carry a `List-Unsubscribe` header
+when a reply-to address exists. Full detail: `docs/phase-0-safety-baseline.md`.
+
+### Rehearsal (autonomy phase 1)
+
+System → Cloud → **Run a rehearsal** starts one end-to-end run against the
+owner's own seed inboxes. `rehearsal.run` walks a stage per job through the real
+handlers — research, verification, drafting, sending — then stops wherever a
+human is needed: report where each email landed (inbox, spam or missing), reply
+from the seed inbox, accept the offer and pay with a Stripe **test** card. The
+sales, production, QA and delivery stages pass only when the real rows exist, so
+a pass cannot be typed in. `missing` placement fails the run, a capability the
+owner has not enabled is reported as `blocked` rather than passed, and Stripe
+live mode fails immediately. Every seed row is `is_test`, so live metrics stay
+clean. Detail: `docs/phase-1-rehearsal-harness.md`.
+
+### Scoreboard (autonomy phase 2)
+
+System → **Scoreboard** reads one owner-scoped function. The funnel shows sent →
+delivered → replied → positive reply → quote sent → quote accepted → paid →
+delivered with the raw `n` beside every step; a rate only appears once the step
+before it has 30 rows, and is greyed with `needs n ≥ 30` until then. Alongside it:
+30-day bounce and complaint percentages with the suppression count, cost per lead
+and per order (`provider_calls`, `ai_ledger`, `owner_minutes`, `expenses`), job
+failure rate by kind, cycles by status, the worker heartbeat gap, and a headline
+of verified revenue minus recorded costs with owner minutes per dollar. Every
+count excludes `is_test`, and a zero denominator returns an em dash rather than
+0%. Detail: `docs/phase-2-measurement.md`.
 
 ### Studio (Phase 6)
 
