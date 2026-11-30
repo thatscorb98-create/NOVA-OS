@@ -103,7 +103,9 @@ const SERVICES =
   /\b(?:we (?:offer|provide|specialise|specialize|do)|our services|services include|offering|we repair|we build|we design)\b[^.]{0,180}/i;
 const PRICE =
   /(?:[$£€]\s?\d[\d,.]*|\b(?:from|starting at|only)\s?[$£€]\s?\d[\d,.]*|\b\d[\d,.]*\s?(?:usd|dollars?|aud|gbp|eur)\b)/i;
-const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+/** Global copy finds addresses in a page; the anchored one validates a single one. */
+const EMAIL_ALL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const EMAIL_ONE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 function digits(value: string): number {
   return (value.match(/\d/g) ?? []).length;
@@ -173,12 +175,10 @@ export function extractFacts(evidence: EvidenceText[]): FactCandidate[] {
       else if (text.length >= 60) push('about', text.slice(0, 240));
     }
 
-    const emails = [...(item.emails ?? []), ...(text.match(EMAIL) ?? [])];
+    const emails = [...(item.emails ?? []), ...(text.match(EMAIL_ALL) ?? [])];
     for (const raw of emails) {
       const email = clean(raw).toLowerCase();
-      if (contacts.size >= 3 || contacts.has(email) || !EMAIL.test(email)) continue;
-      // `EMAIL` is global; reset its lastIndex after using it for a test.
-      EMAIL.lastIndex = 0;
+      if (contacts.size >= 3 || contacts.has(email) || !EMAIL_ONE.test(email)) continue;
       contacts.add(email);
       push('contact', email);
     }

@@ -2,6 +2,44 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.16.0] — 2026-11-30
+
+Twenty-eighth Android release (`versionCode` 28). Autonomy roadmap **phase 5 —
+guarded, A/B-tested outreach copy**. Evidence: `docs/phase-5-outreach-copy.md`.
+
+### Added
+
+- **`_shared/copy.ts`.** The copy guard and the assembler. The model writes one
+  opener and one value sentence; code writes the subject, greeting, catalogue
+  service line, price, delivery window, STOP line and signature. Every rule from
+  the roadmap is enforced here — citations of this lead's facts only, digits
+  only inside a cited fact, no currency, URL, email, superlative, guarantee,
+  urgency, recipient claim, instruction or model mention, at most 30 words and
+  one sentence per field, and capitalised names only from the business, contact,
+  company and service names. One violation and the template is used instead.
+- **`outreach_messages.variant` / `citations` / `fallback_reason`** (additive) and
+  **`outreach_variant(lead_id)`** — a hash of the lead id splits leads into
+  `template` and `llm` arms, so a follow-up stays in its arm and both arms see
+  comparable leads.
+- **`copy_variants()`** — owner-scoped sent / delivered / replied / positive per
+  arm, plus `min_sample` (500). It reports counts and never declares a winner.
+- **Scoreboard → Copy test** section: both arms side by side, no verdict under
+  500 sends per arm.
+- **`echo.draft_email` v2** calls the phase 3 gateway inside the `llm` arm only,
+  with `copy:<leadId>:<facts hash>` as its idempotency key so a retried draft is
+  not paid for twice, and records the model's cost on the message's job log.
+
+### Changed
+
+- **Follow-ups:** at most two per thread (`follow_up_cap`), none after a STOP,
+  `not_interested` or complaint intent, and a follow-up inherits its original
+  message's `variant`.
+- **AI gateway screen** simplified: one request helper instead of three copies of
+  the client/busy/error boilerplate, and the trailing explainer panel removed
+  (the same facts sit next to the switch and the budget).
+- **`facts.ts`:** email extraction uses a global matcher and an anchored
+  validator instead of resetting `lastIndex` on a shared global regex.
+
 ## [0.15.0] — 2026-11-30
 
 Twenty-seventh Android release (`versionCode` 27). Autonomy roadmap **phase 3 —

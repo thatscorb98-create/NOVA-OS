@@ -24,27 +24,33 @@ Plan of record: [`Local-Reach-Workshop-Autonomy-Roadmap.md`](Local-Reach-Worksho
 
 ## Status
 
-Last updated 2026-11-30. **0.14.0 (26)** is the last built APK and it carries both
-phases. Migrations `20261130140000` and `20261130150000` are applied to the
-deployed database and were verified over psql after the deploy: both migration
-rows exist, `scoreboard`, `start_rehearsal_run`, `resume_rehearsal_run`,
-`record_rehearsal_stage` and `record_rehearsal_placement` exist, `ai_ledger` and
-`audit_runs` exist, the phase 1 and phase 2 columns exist, and `scoreboard()`
-returns `jsonb`. Nine edge functions deployed and `/health` answered `ok: true`.
-Checks that have actually run: `deno check`, `npm run typecheck`, the unit tests
-(rehearsal 5, scoreboard maths 9, full suite 71), an Android Expo export, the
-release build in Actions and the post-deploy schema check. Checks that have not
-run: both phases' exit tests (a rehearsal with both seed providers plus an owner
-live payment and refund, and a scoreboard read from seeded rows).
+Last updated 2026-11-30. **0.15.0 (27)** is the last built APK: phases 1–4, the
+System → AI panel. Phase 5 is built and awaits the 0.16.0 (28) build.
+Migrations `20261130140000`, `20261130150000`, `20261130170000`,
+`20261130180000` and `20261130190000` are applied to the deployed database and
+were verified over psql after the deploy (run `46360082615` for phases 1–4):
+migration rows exist, `scoreboard`, `start_rehearsal_run`,
+`resume_rehearsal_run`, `record_rehearsal_stage`, `record_rehearsal_placement`,
+`set_ai_gateway` and `ai_gateway_state` exist, `lead_facts` has RLS and its
+owner-read policy, `leads.analysis*` exists, `ai_enabled` defaults to false, and
+`scoreboard()` returns `jsonb`. Nine edge functions deployed and `/health`
+answered `ok: true`. Checks that have actually run: `deno check`, `npm run
+typecheck`, the unit tests (rehearsal 5, scoreboard maths 9, analyst 17, copy
+14, full suite 121), an Android Expo export, the release build in Actions and the
+post-deploy schema check. Checks that have not run: every phase's exit test (a
+rehearsal with both seed providers plus an owner live payment and refund; a
+seeded scoreboard read; a live model verdict; 50 adversarial facts against a
+live model), and no draft or analysis has ever used a model because
+`NIM_API_KEY` is the owner's to add.
 
 | Phase | Status | Notes / evidence |
 | --- | --- | --- |
 | 0 — Safety baseline | **Done** (0.13.0) | `is_test`, compliance fields, footer + `List-Unsubscribe`, bounce/complaint breaker, freshness + geography gates, suppression at draft and send; `search` endpoint deployed. `docs/phase-0-safety-baseline.md`. `List-Unsubscribe` still unproven against the live provider. |
 | 1 — End-to-end rehearsal harness | **Built and deployed; exit test outstanding** | `supabase/migrations/20261130140000_phase1_rehearsal.sql`, `_shared/handlers/rehearsal.ts` (`rehearsal.run`), `tests/rehearsal_test.ts`, screen `src/app/rehearsal.tsx`. RPCs verified on the deployed database. Exit test outstanding. `docs/phase-1-rehearsal-harness.md`. |
 | 2 — Measurement layer + Scoreboard | **Built, deployed and verified; exit test outstanding** | `scoreboard()` + `ai_ledger` + `provider_calls` + `owner_minutes`; `docs/phase-2-measurement.md`; `scoreboard()` verified returning `jsonb` on the deployed database; 9 unit tests on the greying rule. |
-| 3 — Server-side model gateway | **Built and applied; no live call** | `_shared/llm.ts` (`structuredCall`), `ai_enabled` kill switch, `ai_reserve` / `ai_settle` / `ai_fail` / `ai_gateway_state`, `ai.probe` job; 19 unit tests. No call has reached NVIDIA: the owner must add `NIM_API_KEY`, and a budget of 0 refuses every call. `docs/phase-3-model-gateway.md`. |
+| 3 — Server-side model gateway | **Built and deployed; no live call** | `_shared/llm.ts` (`structuredCall`), `ai_enabled` kill switch, `ai_reserve` / `ai_settle` / `ai_fail` / `ai_gateway_state`, `ai.probe` job; 19 unit tests. No call has reached NVIDIA: the owner must add `NIM_API_KEY`, and a budget of 0 refuses every call. `docs/phase-3-model-gateway.md`. |
 | 4 — Lead analyst and service matcher | Built and deployed 2026-11-30 (0.15.0/27); no live model verdict | `lead_facts` (extracted by code from stored evidence), `sterling.analyze` (enum of enabled catalogue ids, this lead's fact ids only, no price in the rationale), deterministic fallback when the model is unavailable. 17 tests. `docs/phase-4-lead-analyst.md`. |
-| 5 — Guarded, A/B-tested outreach copy | Not started | `echo.draft_email` v2 with fact citations and validators, `variant`, 500-sends-per-arm rule. |
+| 5 — Guarded, A/B-tested outreach copy | Built and deployed 2026-11-30 (0.16.0/28); no live model draft | `_shared/copy.ts` (two model sentences, everything else code), all roadmap validators, `outreach_variant()` hash split, `outreach_messages.variant`/`citations`/`fallback_reason`, `copy_variants()` + Scoreboard panel, follow-up cap of 2 and STOP/negative-reply refusal. 14 tests incl. a 50-fact fuzz set. `docs/phase-5-outreach-copy.md`. |
 | 6 — Controlled live sending | Not started | Owner approval queue, 5 → 10 → 20 ramp, 3 clean days per step. |
 | 7 — Autonomous reply handling | Not started | Fixed intent set, auto-send only for catalogue-covered answers, `needs_owner` escalation. |
 | 8 — Autonomy ramp | Not started | Mode promotion by Scoreboard criteria, weekly review, automatic pause rules. |

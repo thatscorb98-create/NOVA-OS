@@ -28,6 +28,7 @@ import type {
   CloudProductionQa,
   CloudAiGatewayState,
   CloudOutreachMessage,
+  CloudCopyVariants,
   CloudScoreboard,
   CloudPaymentIntent,
   CloudQuote,
@@ -1346,6 +1347,17 @@ export async function loadScoreboard(client: SupabaseClient): Promise<CloudScore
   if (error) throw new Error(describeCloudError(error));
   if (!data) throw new Error('The scoreboard returned nothing.');
   return data as CloudScoreboard;
+}
+
+/**
+ * Autonomy phase 5: the A/B copy test, one row per arm. Counts only — the
+ * screen is forbidden from declaring a winner under the returned `min_sample`.
+ */
+export async function loadCopyVariants(client: SupabaseClient): Promise<CloudCopyVariants> {
+  const { data, error } = await client.rpc('copy_variants');
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('The copy test returned nothing.');
+  return data as CloudCopyVariants;
 }
 
 /* -------------------------------------------------------------- Phase 6 studio */

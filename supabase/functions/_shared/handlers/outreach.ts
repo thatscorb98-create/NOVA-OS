@@ -1,12 +1,19 @@
 import {
   appendComplianceFooter,
-  buildDraft,
   deliverabilityBlockedReason,
   sendBlockedReason,
   type DeliverabilityState,
   unsubscribeHeaders,
 } from '../compliance.ts';
+import {
+  composeDraft,
+  copySchema,
+  COPY_INSTRUCTION,
+  type CopyFact,
+} from '../copy.ts';
+import { shortHash } from '../facts.ts';
 import type { JobContext, JobHandler } from '../jobs.ts';
+import { llmConfigFromEnv, structuredCall, supabaseLedger } from '../llm.ts';
 import { OUTREACH_MODES } from '../loop-policy.ts';
 import { emailProviderStatus, ProviderNotConfigured, sendEmail } from '../providers/agentmail.ts';
 import { quoteLinkUrl, signQuoteToken } from '../quote-link.ts';
@@ -14,7 +21,9 @@ import { quoteLinkUrl, signQuoteToken } from '../quote-link.ts';
 /**
  * Phase 3 handlers.
  *
- *   echo.draft_email → build one draft from stored facts (no model, no invention)
+ *   echo.draft_email → one draft per lead: the template, or (phase 5) two
+ *                     model sentences that pass the copy guard, each citing
+ *                     this lead's facts. No model writes a price or a name.
  *   relay.send_email → send an approved draft, if and only if every gate holds
  *
  * Both fail closed. A disabled toggle, a paused company, a suppressed address, a
@@ -364,7 +373,7 @@ export const echoDraftEmail: JobHandler = async (ctx: JobContext) => {
     }
   }
 
-  const draft = buildDraft({
+  const draftFacts = {
     businessName: row.business_name,
     contactName: contact.name,
     companyName: settings.company_name,
@@ -373,7 +382,76 @@ export const echoDraftEmail: JobHandler = async (ctx: JobContext) => {
     deliveryDays,
     observed: reasonsFrom(row.score_breakdown),
     website: row.website,
-  });
+  };
+
+  // Phase 5: the arm is a hash of the lead id, so the follow-up and the
+  // Scoreboard report agree on it and both arms see comparable leads.
+  const variantResponse = await ctx.admin.rpc('outreach_variant', { p_lead_id: leadId });
+  const variant = variantResponse.data === 'llm' ? 'llm' : 'template';
+
+  const { data: factRows } = await ctx.admin
+    .from('lead_facts')
+    .select('id, kind, value')
+    .eq('owner_id', ownerId)
+    .eq('lead_id', leadId)
+    .order('fetched_at', { ascending: true })
+    .limit(20);
+
+  const facts = (factRows ?? []) as CopyFact[];
+
+  let candidate: unknown = null;
+  let copyNote: string | null = variant === 'template' ? 'template arm of the copy test' : null;
+  let cents = 0;
+
+  if (variant === 'llm') {
+    const aiState = await ctx.admin
+      .from('business_settings')
+      .select('ai_enabled')
+      .eq('owner_id', ownerId)
+      .maybeSingle();
+
+    if (aiState.data?.ai_enabled !== true) {
+      copyNote = 'the AI gateway is switched off';
+    } else if (facts.length === 0) {
+      // Nothing to cite means nothing the guard could check; the template arm
+      // is the honest fallback rather than an opener with no evidence.
+      copyNote = 'no facts were stored for this lead';
+    } else {
+      const outcome = await structuredCall({
+        ledger: supabaseLedger(ctx.admin),
+        config: llmConfigFromEnv(),
+        ownerId,
+        jobId: ctx.job.id,
+        purpose: 'outreach_copy',
+        idempotencyKey: `copy:${leadId}:${shortHash(
+          facts.map((fact) => `${fact.id}:${fact.value}`).join('|'),
+        )}`,
+        instruction: COPY_INSTRUCTION,
+        data: {
+          business: {
+            name: row.business_name,
+            website: row.website,
+            location: row.location,
+          },
+          facts: facts.map((fact) => ({ id: fact.id, kind: fact.kind, value: fact.value })),
+          service: serviceName
+            ? { name: serviceName, delivery_days: deliveryDays }
+            : null,
+        },
+        schema: copySchema(facts.map((fact) => fact.id)),
+        inputFactIds: facts.map((fact) => fact.id),
+      });
+
+      if (!outcome.ok) {
+        copyNote = `the model call did not produce a usable answer (${outcome.reason})`;
+      } else {
+        candidate = outcome.value;
+        cents = outcome.cents;
+      }
+    }
+  }
+
+  const composed = composeDraft({ facts, draft: draftFacts }, candidate);
 
   const { data: inserted, error: insertError } = await ctx.admin
     .from('outreach_messages')
@@ -383,11 +461,14 @@ export const echoDraftEmail: JobHandler = async (ctx: JobContext) => {
       contact_id: contact.id,
       to_email: normalized,
       to_name: contact.name,
-      subject: draft.subject,
-      body: draft.body,
+      subject: composed.subject,
+      body: composed.body,
       status: 'draft',
       idempotency_key: `draft:${leadId}:${contact.id}`,
       is_test: Boolean(row.is_test),
+      variant: composed.variant,
+      citations: composed.citations,
+      fallback_reason: copyNote ?? composed.reason,
     })
     .select('id, subject')
     .single();
@@ -402,10 +483,20 @@ export const echoDraftEmail: JobHandler = async (ctx: JobContext) => {
   await ctx.log('info', `Draft prepared for ${row.business_name} (not sent).`, {
     leadId,
     messageId: inserted.id,
+    variant: composed.variant,
+    fallbackReason: copyNote ?? composed.reason,
+    citations: composed.citations,
+    cents,
     autoQueued: settings.auto_send_outreach,
   });
 
-  return { messageId: inserted.id, subject: inserted.subject, status: 'draft', sent: false };
+  return {
+    messageId: inserted.id,
+    subject: inserted.subject,
+    variant: composed.variant,
+    status: 'draft',
+    sent: false,
+  };
 };
 
 export const echoDraftFollowUp: JobHandler = async (ctx: JobContext) => {
@@ -432,7 +523,7 @@ export const echoDraftFollowUp: JobHandler = async (ctx: JobContext) => {
 
   const { data: originalData, error: originalError } = await ctx.admin
     .from('outreach_messages')
-    .select('id, status, to_email, to_name, subject, lead_id, is_test')
+    .select('id, status, to_email, to_name, subject, lead_id, is_test, variant')
     .eq('id', followUp.message_id)
     .eq('owner_id', ownerId)
     .maybeSingle();
@@ -446,11 +537,38 @@ export const echoDraftFollowUp: JobHandler = async (ctx: JobContext) => {
     subject: string;
     lead_id: string | null;
     is_test: boolean | null;
+    variant: string | null;
   } | null;
 
   if (!original) throw new Error('The original message no longer exists.');
   if (original.status !== 'sent') {
     throw new Error(`The original message is "${original.status}", so no follow-up is written.`);
+  }
+
+  const { data: negative } = await ctx.admin
+    .from('email_events')
+    .select('id')
+    .eq('owner_id', ownerId)
+    .eq('message_id', original.id)
+    .eq('kind', 'replied')
+    .in('intent', ['stop', 'not_interested', 'complaint'])
+    .limit(1)
+    .maybeSingle();
+
+  if (negative) {
+    throw new Error('They replied negatively, so no follow-up is written.');
+  }
+
+  // Phase 5 cap: at most two follow-ups per thread, whatever their kind.
+  const { count: followUpDrafts } = await ctx.admin
+    .from('outreach_messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('owner_id', ownerId)
+    .eq('to_email', original.to_email)
+    .like('idempotency_key', 'followup:%');
+
+  if ((followUpDrafts ?? 0) >= 2) {
+    return { skipped: true, reason: 'follow_up_cap' };
   }
 
   const { data: suppressed, error: suppressionError } = await ctx.admin.rpc('is_email_suppressed', {
@@ -565,6 +683,8 @@ export const echoDraftFollowUp: JobHandler = async (ctx: JobContext) => {
       status: 'draft',
       idempotency_key: `followup:${followUpId}`,
       is_test: Boolean(original.is_test),
+      // A follow-up stays in the arm of the message it follows.
+      variant: original.variant,
     })
     .select('id')
     .single();

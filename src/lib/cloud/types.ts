@@ -744,6 +744,21 @@ export interface ScoreboardStage {
   n: number;
 }
 
+/** Phase 5 copy test: sent/delivered/replied/positive for one arm. */
+export interface CloudCopyArm {
+  variant: 'template' | 'llm';
+  sent: number;
+  delivered: number;
+  replied: number;
+  positive: number;
+}
+
+export interface CloudCopyVariants {
+  /** Sends per arm below which no winner may be declared. */
+  min_sample: number;
+  arms: CloudCopyArm[];
+}
+
 export interface CloudScoreboard {
   generated_at: string;
   funnel: ScoreboardStage[];

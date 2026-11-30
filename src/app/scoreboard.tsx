@@ -17,7 +17,7 @@ import {
   percent,
   SCOREBOARD_MIN_SAMPLE,
 } from '@/lib/cloud/scoreboard-math';
-import type { CloudScoreboard } from '@/lib/cloud/types';
+import type { CloudCopyVariants, CloudScoreboard } from '@/lib/cloud/types';
 import { colors, spacing } from '@/theme';
 
 /**
@@ -70,6 +70,7 @@ function Stat({
 
 export default function ScoreboardScreen() {
   const [board, setBoard] = useState<CloudScoreboard | null>(null);
+  const [copy, setCopy] = useState<CloudCopyVariants | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +83,12 @@ export default function ScoreboardScreen() {
     setBusy(true);
     setError(null);
     try {
-      setBoard(await cloudApi.loadScoreboard(client));
+      const [nextBoard, nextCopy] = await Promise.all([
+        cloudApi.loadScoreboard(client),
+        cloudApi.loadCopyVariants(client),
+      ]);
+      setBoard(nextBoard);
+      setCopy(nextCopy);
     } catch (thrown) {
       setError(cloudApi.describeCloudError(thrown));
     } finally {
@@ -199,6 +205,44 @@ export default function ScoreboardScreen() {
               <AppText variant="micro" color={colors.textDim} style={{ marginTop: spacing.sm }}>
                 A greyed rate means the step before it has fewer than {minSample} rows. Test rows are
                 excluded from every count.
+              </AppText>
+            </Panel>
+          </FadeInView>
+
+          <FadeInView delay={45} style={{ marginTop: spacing.xxl }}>
+            <SectionHeader label="Copy test" />
+            <Panel>
+              {(copy?.arms ?? []).map((arm, index) => {
+                const enough = arm.sent >= (copy?.min_sample ?? 500);
+                const rate = arm.sent > 0 ? (arm.positive / arm.sent) * 100 : null;
+                return (
+                  <View
+                    key={arm.variant}
+                    style={{
+                      paddingVertical: spacing.sm,
+                      borderTopWidth: index === 0 ? 0 : 1,
+                      borderTopColor: colors.hairline,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <AppText variant="bodyStrong" style={{ fontSize: 13 }}>
+                        {arm.variant === 'llm' ? 'Model copy' : 'Template copy'}
+                      </AppText>
+                      <AppText variant="micro" color={enough ? colors.text : colors.textDim}>
+                        {rate === null ? 'no sends' : `${rate.toFixed(1)}% positive`}
+                      </AppText>
+                    </View>
+                    <AppText variant="micro" color={colors.textDim}>
+                      {arm.sent} sent · {arm.delivered} delivered · {arm.replied} replied ·{' '}
+                      {arm.positive} positive
+                    </AppText>
+                  </View>
+                );
+              })}
+              <AppText variant="micro" color={colors.textDim} style={{ marginTop: spacing.sm }}>
+                Leads are split by a hash of the lead id, so both arms see comparable leads and a
+                follow-up stays in its arm. No winner is declared under {copy?.min_sample ?? 500}
+                {' '}sends per arm; until then this compares positive replies only.
               </AppText>
             </Panel>
           </FadeInView>

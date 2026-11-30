@@ -15,16 +15,14 @@ import { colors, spacing } from '@/theme';
 /**
  * Autonomy phase 3 — the model gateway's own panel.
  *
- * This screen is the switch, the budget and the receipt. It reads
- * `ai_gateway_state()` and writes through `set_ai_gateway()`, so the same
- * guards the worker hits (a zero budget cannot be switched on, the budget
- * cannot drop below money already spent) answer here as a readable error
- * instead of a raw database exception.
- *
- * It deliberately cannot spend: switching the gateway on spends nothing until
- * a job asks for a model call, and every call is charged against the budget
- * before it is made. Flipping the switch off stops the next call immediately.
+ * The switch, the budget and the receipt. It reads `ai_gateway_state()` and
+ * writes through `set_ai_gateway()`, so the worker's guards answer here as a
+ * readable message instead of a raw database error. It cannot spend on its own:
+ * switching on charges nothing until a job asks for a call, and every call is
+ * charged before it is made.
  */
+
+type Client = NonNullable<ReturnType<typeof getSupabase>>;
 
 function timeOf(iso: string): string {
   const date = new Date(iso);
@@ -40,18 +38,17 @@ function chargeLabel(cents: number | string | null): string {
   const value = Number(cents ?? 0);
   if (!Number.isFinite(value)) return '—';
   if (value === 0) return 'free';
-  return value < 1 ? `${value.toFixed(2)}¢` : `${Math.round(value)}¢`;
+  return `${value < 1 ? value.toFixed(2) : Math.round(value)}¢`;
 }
 
 function CallRow({ call }: { call: CloudAiCall }) {
-  const refused = call.status !== 'settled' && call.status !== 'reserved';
   const tone = call.status === 'settled'
     ? call.validator === 'fail'
       ? colors.amber
       : colors.success
-    : refused
-      ? colors.textMuted
-      : colors.cyan;
+    : call.status === 'reserved'
+      ? colors.cyan
+      : colors.textMuted;
 
   return (
     <View
@@ -97,57 +94,57 @@ export default function AiGatewayScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const client = getSupabase();
-    if (!client) {
-      setError('No cloud project is configured.');
-      return;
-    }
-
-    setBusy(true);
-    setError(null);
-
-    try {
-      const next = await cloudApi.loadAiGateway(client);
-      setState(next);
-      setBudget((next.budgetCents / 100).toFixed(2));
-    } catch (thrown) {
-      setError(cloudApi.describeCloudError(thrown));
-    } finally {
-      setBusy(false);
-    }
+  const apply = useCallback((next: CloudAiGatewayState) => {
+    setState(next);
+    setBudget((next.budgetCents / 100).toFixed(2));
   }, []);
+
+  /** One place for the client check, the busy flag and the error message. */
+  const run = useCallback(
+    async (task: (client: Client) => Promise<string | null>, clearNotice = true) => {
+      const client = getSupabase();
+      if (!client) {
+        setError('No cloud project is configured.');
+        return;
+      }
+
+      setBusy(true);
+      setError(null);
+      if (clearNotice) setNotice(null);
+
+      try {
+        const message = await task(client);
+        if (message) setNotice(message);
+      } catch (thrown) {
+        setError(cloudApi.describeCloudError(thrown));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const load = useCallback(
+    () =>
+      run(async (client) => {
+        apply(await cloudApi.loadAiGateway(client));
+        return null;
+      }, false),
+    [apply, run],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const save = async (enabled: boolean, budgetCents: number) => {
-    const client = getSupabase();
-    if (!client) {
-      setError('No cloud project is configured.');
-      return;
-    }
-
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-
-    try {
+  const save = (enabled: boolean, budgetCents: number) =>
+    run(async (client) => {
       const next = await cloudApi.setAiGateway(client, enabled, budgetCents);
-      setState(next);
-      setBudget((next.budgetCents / 100).toFixed(2));
-      setNotice(
-        next.aiEnabled
-          ? 'The gateway is on. Calls are charged against the budget before they are made.'
-          : 'The gateway is off. The next model call is refused.',
-      );
-    } catch (thrown) {
-      setError(cloudApi.describeCloudError(thrown));
-    } finally {
-      setBusy(false);
-    }
-  };
+      apply(next);
+      return next.aiEnabled
+        ? 'The gateway is on. Calls are charged against the budget before they are made.'
+        : 'The gateway is off. The next model call is refused.';
+    });
 
   const commitBudget = () => {
     const amount = Number(budget.replace(',', '.').trim());
@@ -158,35 +155,15 @@ export default function AiGatewayScreen() {
     void save(state?.aiEnabled ?? false, Math.round(amount * 100));
   };
 
-  const probe = async (drain: boolean) => {
-    const client = getSupabase();
-    if (!client) {
-      setError('No cloud project is configured.');
-      return;
-    }
-
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-
-    try {
+  const probe = (drain: boolean) =>
+    run(async (client) => {
       await cloudApi.queueAiProbe(client);
-      if (drain) {
-        const result = await cloudApi.runWorker(client, 3);
-        setNotice(
-          `Probe queued and the worker ran: ${result.succeeded} succeeded, ${result.claimed} claimed.`,
-        );
-      } else {
-        setNotice('Probe queued. It runs on the worker’s next pass.');
-      }
-      const next = await cloudApi.loadAiGateway(client);
-      setState(next);
-    } catch (thrown) {
-      setError(cloudApi.describeCloudError(thrown));
-    } finally {
-      setBusy(false);
-    }
-  };
+      const result = drain ? await cloudApi.runWorker(client, 3) : null;
+      apply(await cloudApi.loadAiGateway(client));
+      return drain && result
+        ? `Probe queued and the worker ran: ${result.succeeded} succeeded, ${result.claimed} claimed.`
+        : 'Probe queued. It runs on the worker’s next pass.';
+    });
 
   const spent = state?.spendCents ?? 0;
   const total = state?.budgetCents ?? 0;
@@ -249,13 +226,9 @@ export default function AiGatewayScreen() {
                 />
               </View>
               <AppText variant="caption" style={{ marginTop: spacing.sm }}>
-                While this is off, every model call is refused before it is made — nothing is sent
-                to the provider and nothing is charged. A zero budget refuses calls even with the
-                switch on.
-              </AppText>
-              <AppText variant="micro" color={colors.textDim} style={{ marginTop: spacing.sm }}>
-                Calls also need the server-side model key. Without it the gateway records a
-                refused call and stops; the panel shows that as a refused row, not a cost.
+                Off means every call is refused before it is made: nothing reaches the provider and
+                nothing is charged. On with a zero budget refuses too, and without the server-side
+                model key a call is recorded as refused, not as a cost.
               </AppText>
             </Panel>
           </FadeInView>
@@ -289,9 +262,8 @@ export default function AiGatewayScreen() {
                 />
               </View>
               <AppText variant="micro" color={colors.textDim} style={{ marginTop: spacing.sm }}>
-                {chargeLabel(state.remainingCents)} remaining. Amounts are in cents; the provider’s
-                rates are set on the server, so a call’s cost is an estimate charged up front and
-                corrected when the reply arrives.
+                {chargeLabel(state.remainingCents)} remaining. Each call is charged up front at the
+                server’s rate and corrected when the reply arrives.
               </AppText>
 
               <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
@@ -321,8 +293,7 @@ export default function AiGatewayScreen() {
                 </View>
               </View>
               <AppText variant="micro" color={colors.textDim} style={{ marginTop: spacing.sm }}>
-                The budget cannot be set below what has already been spent, and the ceiling is
-                1000.00.
+                Never below what is already spent; 1000.00 is the ceiling.
               </AppText>
             </Panel>
           </FadeInView>
@@ -331,9 +302,8 @@ export default function AiGatewayScreen() {
             <SectionHeader label="Test the path" />
             <Panel accent={colors.violet}>
               <AppText variant="caption">
-                A probe is the cheapest honest check: one call, one fixed instruction, one strict
-                schema. It proves the switch, the budget and the validator against the deployed
-                function without touching a lead.
+                A probe is one call, one fixed instruction and one strict schema: it proves the
+                switch, the budget and the validator without touching a lead.
               </AppText>
               <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
                 <View style={{ flex: 1 }}>
@@ -372,19 +342,6 @@ export default function AiGatewayScreen() {
               ) : (
                 state.recent.map((call) => <CallRow key={call.id} call={call} />)
               )}
-            </Panel>
-          </FadeInView>
-
-          <FadeInView delay={120} style={{ marginTop: spacing.xxl }}>
-            <SectionHeader label="What this does not do" />
-            <Panel style={{ gap: spacing.sm }}>
-              <AppText variant="caption">
-                The model never sees your API keys, never calls a tool and never writes to the
-                database. It returns one JSON object the server checks against a schema; a reply
-                that breaks the schema is recorded as a failed validation and is not used. Treat
-                every recommendation as advice: prices come from your service catalogue, and money
-                still only moves on a signature-verified payment.
-              </AppText>
             </Panel>
           </FadeInView>
         </>

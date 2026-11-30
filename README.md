@@ -458,6 +458,27 @@ the lead and in the event log. Verdicts land in `leads.analysis`
 disqualify demotes a qualified lead to `rejected`. Detail:
 `docs/phase-4-lead-analyst.md`.
 
+### Outreach copy (autonomy phase 5)
+
+`echo.draft_email` writes one draft per lead in one of two arms, split by a hash
+of the lead id. The **template** arm is the phase 3 letter. The **model** arm
+asks the gateway for exactly two sentences — an opener and a value sentence —
+each citing fact ids this lead actually has; the schema only accepts those ids.
+Everything else is written in code: subject, greeting, the catalogue service
+line with its price and delivery window, the STOP line and the signature.
+`_shared/copy.ts` then refuses a sentence that states a number outside its cited
+fact, uses currency, a URL, an email address, a superlative, a guarantee,
+urgency, a claim about revenue or reviews without the matching fact, an
+instruction or any mention of the model; it caps each sentence at 30 words and
+one sentence and only allows names that came from the business, contact, company
+or service name. One violation stores the template instead and records why in
+`fallback_reason`. `outreach_messages` keeps `variant` and `citations`, and the
+Scoreboard's **Copy test** panel shows sent, delivered, replied and positive
+replies per arm — counts only, because no winner may be declared under 500 sends
+per arm. Follow-ups stay in their arm and are capped at two per thread, with none
+after a STOP, a bounce or a negative reply. Detail:
+`docs/phase-5-outreach-copy.md`.
+
 ### Studio (Phase 6)
 
 A verified paid order creates a production job. When production is armed, the
