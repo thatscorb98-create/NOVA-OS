@@ -24,19 +24,24 @@ Plan of record: [`Local-Reach-Workshop-Autonomy-Roadmap.md`](Local-Reach-Worksho
 
 ## Status
 
-Last updated 2026-11-30. Version 0.13.0 (25) is the last built APK; the phase 1
-rehearsal screen and the phase 2 scoreboard are in the source but not yet built
-into an APK. Checks that have actually run: `deno check`, `npm run typecheck`,
-the design-algorithm unit tests (rehearsal + scoreboard maths), the full Deno
-suite and an Android Expo export. Checks that have not run: every migration
-against a real Postgres (this workspace has neither Postgres nor the Supabase
-CLI), and both phases' exit tests.
+Last updated 2026-11-30. **0.14.0 (26)** is the last built APK and it carries both
+phases. Migrations `20261130140000` and `20261130150000` are applied to the
+deployed database and were verified over psql after the deploy: both migration
+rows exist, `scoreboard`, `start_rehearsal_run`, `resume_rehearsal_run`,
+`record_rehearsal_stage` and `record_rehearsal_placement` exist, `ai_ledger` and
+`audit_runs` exist, the phase 1 and phase 2 columns exist, and `scoreboard()`
+returns `jsonb`. Nine edge functions deployed and `/health` answered `ok: true`.
+Checks that have actually run: `deno check`, `npm run typecheck`, the unit tests
+(rehearsal 5, scoreboard maths 9, full suite 71), an Android Expo export, the
+release build in Actions and the post-deploy schema check. Checks that have not
+run: both phases' exit tests (a rehearsal with both seed providers plus an owner
+live payment and refund, and a scoreboard read from seeded rows).
 
 | Phase | Status | Notes / evidence |
 | --- | --- | --- |
 | 0 — Safety baseline | **Done** (0.13.0) | `is_test`, compliance fields, footer + `List-Unsubscribe`, bounce/complaint breaker, freshness + geography gates, suppression at draft and send; `search` endpoint deployed. `docs/phase-0-safety-baseline.md`. `List-Unsubscribe` still unproven against the live provider. |
-| 1 — End-to-end rehearsal harness | **Built, not proven** | `supabase/migrations/20261130140000_phase1_rehearsal.sql`, `_shared/handlers/rehearsal.ts` (`rehearsal.run`), `tests/rehearsal_test.ts`, screen `src/app/rehearsal.tsx`. Exit test outstanding. `docs/phase-1-rehearsal-harness.md`. |
-| 2 — Measurement layer + Scoreboard | **Built, SQL not executed** | `scoreboard()` + `ai_ledger` + `provider_calls` + `owner_minutes`; `docs/phase-2-measurement.md`; 9 unit tests on the greying rule. |
+| 1 — End-to-end rehearsal harness | **Built and deployed; exit test outstanding** | `supabase/migrations/20261130140000_phase1_rehearsal.sql`, `_shared/handlers/rehearsal.ts` (`rehearsal.run`), `tests/rehearsal_test.ts`, screen `src/app/rehearsal.tsx`. RPCs verified on the deployed database. Exit test outstanding. `docs/phase-1-rehearsal-harness.md`. |
+| 2 — Measurement layer + Scoreboard | **Built, deployed and verified; exit test outstanding** | `scoreboard()` + `ai_ledger` + `provider_calls` + `owner_minutes`; `docs/phase-2-measurement.md`; `scoreboard()` verified returning `jsonb` on the deployed database; 9 unit tests on the greying rule. |
 | 3 — Server-side model gateway | **Next** | `_shared/llm.ts`, `ai_ledger` budget reservation, `ai_enabled` kill switch, JSON-only output. Owner must add `NIM_API_KEY`. |
 | 4 — Lead analyst and service matcher | Not started | `lead_facts`, `sterling.analyze`, catalog-only prices, deterministic fallback. |
 | 5 — Guarded, A/B-tested outreach copy | Not started | `echo.draft_email` v2 with fact citations and validators, `variant`, 500-sends-per-arm rule. |
