@@ -53,12 +53,26 @@ if [ -n "$owner" ]; then
   missing=$(q -c "select coalesce(string_agg(v.k, ', '), '') from (values ('approvedSends'),('step'),('cleanDays'),('autoSendReady'),('missing')) v(k) where not (public.email_ramp_evidence('$owner') ? v.k);")
   [ -z "$missing" ] || { echo "::error::email_ramp_evidence() is missing keys: $missing"; exit 1; }
 
-  echo "auto_send_outreach before the guard test: $(q -c "select auto_send_outreach from public.business_settings where owner_id = '$owner';")"
+  # Phase 6's rule is that the deployed row stays disarmed until the exit test is
+  # signed off. A run that only printed this state let an armed row through, so
+  # it is a hard gate now: anything but `f` fails the job, before the guard test.
+  # The guard test below disarms inside its own rolled-back transaction, so it
+  # would pass even against an armed row; this check is what stops that.
+  armed=$(q -c "select coalesce(auto_send_outreach::text, 'null') from public.business_settings where owner_id = '$owner';")
+  echo "auto_send_outreach on the deployed owner row: ${armed:-null}"
+  if [ "${armed:-null}" != "f" ]; then
+    echo "::error::auto_send_outreach is not false on the deployed owner row ($owner); the verifier fails while auto-send is armed."
+    echo "Disarm it and run this workflow again: Company tab -> AUTOPILOT PIPELINE -> 'Disarm auto-send', or PROFIT ENGINE -> 'Stop engine'."
+    echo "If neither button is shown, run this in the Supabase SQL editor: update public.business_settings set auto_send_outreach = false where owner_id = '$owner';"
+    echo "Disarming is never blocked by the guard, and it changes nothing else on the row."
+    exit 1
+  fi
+  echo "Auto-send is off on the deployed owner row."
 
   # The guard is only real if it refuses an arming. Each attempt runs in a
   # transaction that is always rolled back. It disarms the owner's row first
-  # (always allowed), so a row that arrived already armed is tested as well:
-  # arming is exactly the step the guard must refuse.
+  # (always allowed) so the attempt is a real arming even if the row is armed
+  # mid-run: arming is exactly the step the guard must refuse.
   echo "Guard refuses to arm auto-send for owner $owner (rolled back):"
   guard_out=$(psql -At -v ON_ERROR_STOP=0 "$conn" 2>&1 <<SQL || true
 begin;
