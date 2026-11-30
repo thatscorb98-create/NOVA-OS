@@ -1,5 +1,5 @@
 import type { JobContext, JobHandler } from '../jobs.ts';
-import { OUTREACH_MODES, type LoopSnapshot } from '../loop-policy.ts';
+import { OUTREACH_MODES, type LoopSnapshot, type PipelineSnapshot } from '../loop-policy.ts';
 
 /**
  * Phase 8: the autonomous company loop.
@@ -10,11 +10,17 @@ import { OUTREACH_MODES, type LoopSnapshot } from '../loop-policy.ts';
  * One action per cycle on purpose: every step is visible in `company_cycles`
  * and in the event log, a failure cannot cascade, and the next scheduled cycle
  * picks up whatever changed. The loop never sends, charges or produces directly
- * — it enqueues the Phase 2–7 handlers, which keep their own gates.
+ * — it enqueues the Phase 2–10 handlers, which keep their own gates.
+ *
+ * What it does, in the order it prefers:
+ *   follow-ups → reply drafts → payment links → deliveries → production →
+ *   sends → auto-send → retention → new outreach → discovery
  *
  * What it will not do:
- *   * create a quote, a payment record or a checkout. Those need the customer's
- *     explicit acceptance and, for checkout, the owner's payments switch.
+ *   * invent a price. An offer is written only from an enabled, priced catalog
+ *     entry; with no price the reply says so instead of guessing.
+ *   * create a payment record or a checkout for a quote the customer has not
+ *     accepted, or send a link while payments are switched off.
  *   * buy, upgrade or subscribe to anything. There is no such code path here.
  *   * retry a dead job forever. Dead work is reported, not silently resurrected.
  */
@@ -76,6 +82,17 @@ export const novaOrchestrate: JobHandler = async (ctx: JobContext) => {
     throw new Error('The company snapshot was empty.');
   }
 
+  // Drafts the loop may send, and accepted quotes waiting for a payment link,
+  // live in their own read-only snapshot so the Phase 8 one stays untouched.
+  const { data: pipelineData, error: pipelineError } = await ctx.admin.rpc(
+    'nova_pipeline_snapshot',
+    { p_owner_id: ownerId },
+  );
+  if (pipelineError) {
+    throw new Error(`Could not read the pipeline snapshot: ${pipelineError.message}`);
+  }
+  const pipeline = (pipelineData ?? null) as PipelineSnapshot | null;
+
   const day = new Date(snapshot.serverTime).toISOString().slice(0, 10);
 
   const detail = {
@@ -133,6 +150,24 @@ export const novaOrchestrate: JobHandler = async (ctx: JobContext) => {
     );
   }
 
+  // 2b. A customer accepted an offer and has no payment link yet. The link is
+  //     only opened for an accepted quote, and only while payments are on.
+  if (pipeline?.nextCheckoutQuoteId) {
+    if (!pipeline.paymentsLive) {
+      holds.push('a quote was accepted but payments are switched off, so no payment link was sent.');
+    } else if (!snapshot.emailEnabled) {
+      holds.push('a quote was accepted but email is off, so no payment link was sent.');
+    } else {
+      return act(
+        'relay.send_checkout',
+        { quoteId: pipeline.nextCheckoutQuoteId },
+        `loop:checkout:${pipeline.nextCheckoutQuoteId}`,
+        65,
+        'send_payment_link',
+      );
+    }
+  }
+
   // 3. Paid work passed QA and is not delivered yet.
   if (snapshot.counts.deliveriesUnsent > 0 && snapshot.next.delivery) {
     if (!snapshot.emailEnabled || !OUTREACH_MODES.has(snapshot.mode)) {
@@ -174,6 +209,22 @@ export const novaOrchestrate: JobHandler = async (ctx: JobContext) => {
     }
   }
 
+  // 5b. The loop wrote a draft and the owner armed auto-send. The handler
+  //     re-reads the switch and every send gate, so this is only a hand-off.
+  if (pipeline?.autoSend && pipeline.nextDraftId) {
+    if (!snapshot.emailEnabled || !OUTREACH_MODES.has(snapshot.mode)) {
+      holds.push('drafted outreach is waiting: email is off or the mode is below outreach.');
+    } else {
+      return act(
+        'relay.auto_send',
+        { messageId: pipeline.nextDraftId },
+        `loop:auto:${pipeline.nextDraftId}`,
+        72,
+        'auto_send_draft',
+      );
+    }
+  }
+
   // 6. A delivered customer has no receipt/review/recurring plan yet.
   if (snapshot.counts.deliveredWithoutPlan > 0 && snapshot.next.deliveredMessageId) {
     return act(
@@ -196,19 +247,29 @@ export const novaOrchestrate: JobHandler = async (ctx: JobContext) => {
     );
   }
 
-  // 8. Nothing to work, so look for new businesses — within the daily lead cap
-  //    and at most once per UTC day. The daily marker is what stops a failed or
-  //    empty discovery from being queued again on every cycle.
+  // 8. Nothing to work, so look for new businesses — until today's lead cap is
+  //    met. Each cycle runs one more search, so a cap of 100 is filled by
+  //    consecutive runs instead of one batch; a provider that keeps returning
+  //    duplicates is stopped by a run budget rather than by retrying all day.
+  //    Once the cap is reached this falls through and the engine sleeps until
+  //    the next UTC day.
+  const discoveryRuns = snapshot.counts.discoveryToday ?? 0;
+  const discoveryBudget = Math.min(12, Math.ceil(snapshot.dailyLeadCap / 10) + 2);
+
   if (
     snapshot.discoveryEnabled &&
     snapshot.dailyLeadCap > 0 &&
     snapshot.counts.leadsToday < snapshot.dailyLeadCap &&
-    snapshot.counts.discoveryToday === 0
+    discoveryRuns < discoveryBudget
   ) {
     return act(
       'atlas.discover',
-      { scheduledBy: 'nova.orchestrate', day },
-      `loop:discover:${day}`,
+      {
+        scheduledBy: 'nova.orchestrate',
+        day,
+        remaining: snapshot.dailyLeadCap - snapshot.counts.leadsToday,
+      },
+      `loop:discover:${day}:${discoveryRuns}`,
       110,
       'discover_leads',
     );

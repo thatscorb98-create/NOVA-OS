@@ -124,6 +124,10 @@ Deno.test('every send gate fails closed', () => {
     sentToday: 0,
     dailyCap: 20,
     providerConfigured: true,
+    // Phase 0: a send without the compliance footer is refused, so an "open"
+    // gate now includes the sender and the postal address.
+    senderName: 'Sam Owner',
+    postalAddress: '1 High Street, Leeds LS1 1AA',
   };
 
   assert(sendBlockedReason(open) === null, 'an open gate was blocked');

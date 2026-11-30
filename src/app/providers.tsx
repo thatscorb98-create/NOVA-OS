@@ -1,18 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, Switch, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import * as Crypto from 'expo-crypto';
 
 import { AppText } from '@/components/ui/AppText';
-import { StatusDot } from '@/components/ui/Bits';
+import { Chip, StatusDot } from '@/components/ui/Bits';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FadeInView } from '@/components/ui/FadeInView';
 import { FormField } from '@/components/ui/FormField';
 import { NeonButton } from '@/components/ui/NeonButton';
 import { Panel, SectionHeader } from '@/components/ui/Panel';
 import { Screen } from '@/components/ui/Screen';
-import { saveEmailAccount } from '@/lib/cloud/api';
+import { enqueueInboxCheck, loadEmailAllowance, saveEmailAccount } from '@/lib/cloud/api';
+import type { CloudEmailAllowance } from '@/lib/cloud/types';
 import { getSupabase } from '@/lib/cloud/client';
 import { getCloudConfig } from '@/lib/cloud/config';
 import { formatRelative } from '@/lib/time';
@@ -34,6 +37,192 @@ interface ProviderHealth {
 
 function openUrl(url: string) {
   Linking.openURL(url).catch(() => {});
+}
+
+/**
+ * 32 random bytes as lowercase hex, the same shape `openssl rand -hex 32`
+ * produces, so a phone can make a WORKER_SECRET without a terminal.
+ */
+function randomSecret(): string {
+  return Array.from(Crypto.getRandomBytes(32), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
+}
+
+/**
+ * Outbound limits and the reply inbox.
+ *
+ * The numbers come from `email_send_allowance` on the server — the same function
+ * the send gate reads — so this panel cannot show room that the gate would
+ * refuse. Setting a limit writes company settings; the caps apply immediately.
+ */
+function OutboundControls() {
+  const cloud = useCloud();
+  const [allowance, setAllowance] = useState<CloudEmailAllowance | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    const client = getSupabase();
+    if (!client) return;
+    try {
+      setAllowance(await loadEmailAllowance(client));
+    } catch {
+      setAllowance(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload, cloud.session, cloud.jobs.length]);
+
+  const setCap = async (patch: { daily_email_cap?: number; weekly_email_cap?: number }) => {
+    setBusy('cap');
+    setNote(null);
+    const result = await cloud.updateSettings(patch);
+    setBusy(null);
+    if (!result.ok) {
+      setNote(result.error ?? 'Could not save the limit.');
+      return;
+    }
+    setNote(
+      patch.weekly_email_cap !== undefined
+        ? `Weekly limit saved: ${patch.weekly_email_cap}.`
+        : `Daily limit saved: ${patch.daily_email_cap}.`,
+    );
+    await reload();
+  };
+
+  const checkInbox = async () => {
+    const client = getSupabase();
+    if (!client) {
+      setNote('No cloud project is configured.');
+      return;
+    }
+    setBusy('inbox');
+    setNote(null);
+    try {
+      await enqueueInboxCheck(client);
+      setNote('Inbox check queued. The worker records any new reply within a minute.');
+      await cloud.refresh();
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const lastCheck = cloud.events.find((event) => event.kind === 'closer.check_inbox');
+
+  return (
+    <FadeInView delay={60} style={{ marginTop: spacing.lg }}>
+      <SectionHeader label="Outbound limits and inbox" />
+      <Panel accent={allowance?.allowed ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
+        <AppText variant="caption">
+          Two hard limits are enforced on the server before any email leaves: a daily cap and a
+          rolling seven-day cap. Pausing email, or the whole company, blocks every send regardless.
+        </AppText>
+
+        <StatusLine
+          label="Today"
+          ok={Boolean(allowance?.remainingToday)}
+          detail={
+            allowance
+              ? `${allowance.sentToday} sent · ${allowance.remainingToday} left of ${allowance.dailyCap}`
+              : 'Sign in to read the send allowance.'
+          }
+        />
+        <StatusLine
+          label="Last 7 days"
+          ok={Boolean(allowance?.remainingThisWeek)}
+          detail={
+            allowance
+              ? `${allowance.sentThisWeek} sent · ${allowance.remainingThisWeek} left of ${allowance.weeklyCap}`
+              : 'No allowance read yet.'
+          }
+        />
+        <AppText
+          variant="micro"
+          style={{ letterSpacing: 0.3, color: allowance?.allowed ? colors.success : colors.amber }}
+        >
+          {allowance
+            ? allowance.allowed
+              ? 'SENDING ALLOWED BY THE GATES (mode and account checks still apply)'
+              : (allowance.reason ?? 'SENDING BLOCKED').toUpperCase()
+            : 'ALLOWANCE UNKNOWN'}
+        </AppText>
+
+        <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+          DAILY EMAIL CAP
+        </AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+          {[10, 20, 40].map((value) => (
+            <Chip
+              key={`daily-${value}`}
+              label={String(value)}
+              color={colors.cyan}
+              active={allowance?.dailyCap === value}
+              onPress={() => void setCap({ daily_email_cap: value })}
+            />
+          ))}
+        </View>
+
+        <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+          WEEKLY EMAIL CAP (ROLLING 7 DAYS)
+        </AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+          {[50, 100, 200].map((value) => (
+            <Chip
+              key={`weekly-${value}`}
+              label={String(value)}
+              color={colors.violet}
+              active={allowance?.weeklyCap === value}
+              onPress={() => void setCap({ weekly_email_cap: value })}
+            />
+          ))}
+        </View>
+
+        <StatusLine
+          label="Deliverability (30 days)"
+          ok={!allowance?.breaker?.tripped}
+          detail={
+            allowance?.breaker
+              ? `${(allowance.breaker.bounceRate * 100).toFixed(1)}% bounced of ${allowance.breaker.samples} sends · ${allowance.breaker.bounces} bounce(s) · ${allowance.breaker.complaints} complaint(s)`
+              : 'No deliverability read yet.'
+          }
+        />
+        {allowance?.breaker?.tripped ? (
+          <AppText variant="micro" style={{ letterSpacing: 0.3, color: colors.amber }}>
+            SENDING IS AUTO-PAUSED. A bounce rate over 3% (with 10 or more sends) or any spam
+            complaint pauses every send until the 30-day window clears.
+          </AppText>
+        ) : null}
+
+        <StatusLine
+          label="Reply inbox"
+          ok={Boolean(lastCheck)}
+          detail={
+            lastCheck
+              ? `Last check ${formatRelative(Date.parse(lastCheck.created_at))} · ${lastCheck.message}`
+              : 'No inbox check has run yet. A reply is recorded by the webhook, or by this poll.'
+          }
+        />
+        <NeonButton
+          label={busy === 'inbox' ? 'Queuing' : 'Check inbox now'}
+          icon="mail-unread-outline"
+          variant="ghost"
+          onPress={() => void checkInbox()}
+          loading={busy === 'inbox'}
+        />
+
+        {note ? (
+          <AppText variant="micro" style={{ letterSpacing: 0.3, color: colors.cyanBright }}>
+            {note}
+          </AppText>
+        ) : null}
+      </Panel>
+    </FadeInView>
+  );
 }
 
 function StatusLine({
@@ -87,6 +276,9 @@ export default function ProvidersScreen() {
     : 'https://supabase.com/dashboard';
   const webhookUrl = config.url ? `${config.url}/functions/v1/stripe-webhook` : '';
   const inboxWebhookUrl = config.url ? `${config.url}/functions/v1/webhook` : '';
+  const repoUrl = 'https://github.com/thatscorb98-create/NOVA-OS';
+  const githubSecretUrl = `${repoUrl}/settings/secrets/actions/new`;
+  const deployWorkflowUrl = `${repoUrl}/actions/workflows/supabase-deploy.yml`;
 
   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
   const [probe, setProbe] = useState(0);
@@ -99,6 +291,8 @@ export default function ProvidersScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [workerSecret, setWorkerSecret] = useState<string | null>(null);
+  const [secretCopied, setSecretCopied] = useState(false);
 
   const account = cloud.emailAccount;
   const emailOn = cloud.health?.settings?.email_enabled ?? false;
@@ -136,7 +330,12 @@ export default function ProvidersScreen() {
   const agentmailReady = Boolean(configured?.agentmail);
   const stripeReady = Boolean(configured?.stripe);
   const stripeWebhookReady = Boolean(configured?.stripeWebhook);
+  // A paused company is a third state: the secret and the worker can both be
+  // healthy while every cycle is recorded as "paused" and nothing runs.
+  const autonomyMode = cloud.health?.settings?.autonomy_mode ?? 'paused';
+  const autopilotPaused = autonomyMode === 'paused';
   const autopilotReady = Boolean(configured?.cronSecret) && Boolean(worker?.alive);
+  const autopilotLive = autopilotReady && !autopilotPaused;
   const searchReady = Boolean(configured?.search);
 
   const saveSender = async () => {
@@ -211,6 +410,23 @@ export default function ProvidersScreen() {
     }
   };
 
+  const generateSecret = () => {
+    setWorkerSecret(randomSecret());
+    setSecretCopied(false);
+    setError(null);
+  };
+
+  const copySecret = async () => {
+    if (!workerSecret) return;
+    try {
+      await Clipboard.setStringAsync(workerSecret);
+      setSecretCopied(true);
+      setError(null);
+    } catch {
+      setError('Could not copy. Long-press the value above and copy it by hand.');
+    }
+  };
+
   if (!cloud.configured) {
     return (
       <Screen eyebrow="Nova OS" title="Providers" subtitle="Connect the services NOVA uses.">
@@ -249,8 +465,9 @@ export default function ProvidersScreen() {
           <Panel style={{ gap: spacing.sm }}>
             <AppText variant="caption">
               NOVA reads its provider keys from Supabase function secrets. This screen checks which
-              keys exist and lets you set the sender identity and feature switches. It never asks for,
-              stores or displays a secret.
+              keys exist and lets you set the sender identity and feature switches. It never asks for a
+              provider key and never stores one; the scheduler secret it can generate is shown once
+              and never saved.
             </AppText>
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
               <View style={{ flex: 1 }}>
@@ -275,11 +492,15 @@ export default function ProvidersScreen() {
 
         <FadeInView delay={40}>
           <SectionHeader label="Autopilot" />
-          <Panel accent={autopilotReady ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
+          <Panel accent={autopilotLive ? colors.success : colors.amber} style={{ gap: spacing.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <StatusDot color={autopilotReady ? colors.success : colors.amber} size={7} />
+              <StatusDot color={autopilotLive ? colors.success : colors.amber} size={7} />
               <AppText variant="heading">
-                {autopilotReady ? 'AUTOPILOT RUNNING' : 'AUTOPILOT NEEDS A TICK'}
+                {autopilotPaused
+                  ? 'AUTOPILOT PAUSED'
+                  : autopilotReady
+                    ? 'AUTOPILOT RUNNING'
+                    : 'AUTOPILOT NEEDS A TICK'}
               </AppText>
             </View>
             <AppText variant="caption">
@@ -302,6 +523,110 @@ export default function ProvidersScreen() {
               ok={Boolean(configured?.cronSecret)}
               detail="WORKER_SECRET must exist in Supabase and in GitHub Secrets with the same value."
             />
+            <StatusLine
+              label="Company mode"
+              ok={!autopilotPaused}
+              detail={
+                autopilotPaused
+                  ? 'Paused — the scheduler queues a cycle and the cycle records "paused" without doing work.'
+                  : `${
+                      autonomyMode.charAt(0).toUpperCase() + autonomyMode.slice(1)
+                    } · cycles do work unless a gate stops them.`
+              }
+            />
+            {autopilotPaused ? (
+              <NeonButton
+                label="Resume autopilot (Intelligence)"
+                icon="play-outline"
+                onPress={() => void cloud.setMode('intelligence')}
+                loading={cloud.busy === 'mode'}
+              />
+            ) : null}
+
+            <View
+              style={{
+                borderRadius: radius.md,
+                borderWidth: 1,
+                borderColor: colors.panelBorder,
+                backgroundColor: 'rgba(10, 14, 28, 0.9)',
+                padding: spacing.md,
+                gap: spacing.sm,
+              }}
+            >
+              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                GENERATE WORKER_SECRET
+              </AppText>
+              {workerSecret ? (
+                <>
+                  <AppText variant="body" selectable style={{ letterSpacing: 0.4, color: colors.cyanBright }}>
+                    {workerSecret}
+                  </AppText>
+                  <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                    <View style={{ flex: 1 }}>
+                      <NeonButton
+                        label={secretCopied ? 'Copied' : 'Copy secret'}
+                        icon="copy-outline"
+                        onPress={() => void copySecret()}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <NeonButton
+                        label="New value"
+                        icon="refresh-outline"
+                        variant="ghost"
+                        onPress={generateSecret}
+                      />
+                    </View>
+                  </View>
+                  <AppText variant="micro" style={{ letterSpacing: 0, color: colors.amber }}>
+                    SHOWN ONCE. NOT SAVED ON THIS PHONE — COPY IT BEFORE YOU LEAVE THIS SCREEN.
+                  </AppText>
+                </>
+              ) : (
+                <>
+                  <AppText variant="caption">
+                    A phone has no openssl. Generate the 64-character value here and paste the same one
+                    into all three places below.
+                  </AppText>
+                  <NeonButton
+                    label="Generate scheduler secret"
+                    icon="key-outline"
+                    onPress={generateSecret}
+                  />
+                </>
+              )}
+              <AppText variant="caption">
+                1. GitHub → Settings → Secrets and variables → Actions → New repository secret, named
+                exactly `WORKER_SECRET`.
+              </AppText>
+              <AppText variant="caption">
+                2. Supabase: run Deploy Supabase backend. It copies the GitHub secret into the function
+                secret, so you never paste it into the dashboard.
+              </AppText>
+              <AppText variant="caption">
+                3. AgentMail webhook custom header `x-worker-secret`, same value, for the inbound
+                inbox.
+              </AppText>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <View style={{ flex: 1 }}>
+                  <NeonButton
+                    label="Add GitHub secret"
+                    icon="logo-github"
+                    variant="ghost"
+                    onPress={() => openUrl(githubSecretUrl)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <NeonButton
+                    label="Deploy backend"
+                    icon="cloud-upload-outline"
+                    variant="ghost"
+                    onPress={() => openUrl(deployWorkflowUrl)}
+                  />
+                </View>
+              </View>
+            </View>
+
             <View style={{ flexDirection: 'row', gap: spacing.sm }}>
               <View style={{ flex: 1 }}>
                 <NeonButton
@@ -317,20 +642,26 @@ export default function ProvidersScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <NeonButton
-                  label="Run cycle now"
+                  label={autopilotPaused ? 'Resume and run' : 'Run cycle now'}
                   icon="sync-outline"
                   variant="ghost"
                   onPress={() => void cloud.runCompanyCycle()}
-                  loading={cloud.busy === 'worker'}
+                  loading={cloud.busy === 'worker' || cloud.busy === 'mode'}
                 />
               </View>
             </View>
             <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
-              FOR TRUE AUTONOMY: ADD `WORKER_SECRET` TO GITHUB SECRETS BEFORE THE DEPLOY WORKFLOW, THEN
-              RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+              FOR TRUE AUTONOMY: GENERATE `WORKER_SECRET` ABOVE, ADD IT TO GITHUB SECRETS, RUN THE DEPLOY
+              WORKFLOW, THEN RUN THE AUTOPILOT WORKFLOW ONCE. THE SCHEDULE TAKES OVER FROM THERE.
+            </AppText>
+            <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+              A PAUSED COMPANY IS NOT A FAILURE: THE TICK SUCCEEDS, THE CYCLE RECORDS "PAUSED" AND DOES
+              NOTHING. RUNNING A CYCLE HERE LIFTS THE PAUSE TO INTELLIGENCE FIRST.
             </AppText>
           </Panel>
         </FadeInView>
+
+        <OutboundControls />
 
         <FadeInView delay={80}>
           <SectionHeader label="AgentMail" />
