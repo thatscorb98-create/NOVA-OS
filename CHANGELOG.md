@@ -42,8 +42,9 @@ No APK change, so `versionCode` stays 26 and the version stays 0.14.0. Evidence:
 
 ### Notes
 
-- The new migration is not applied yet, and no call has reached NVIDIA: the
-  gateway stops at `no_key` until the owner adds `NIM_API_KEY` to edge secrets.
+- The migration is applied and verified on the deployed database (run
+  `46357536147`). No call has reached NVIDIA: the gateway stops at `no_key` until
+  the owner adds `NIM_API_KEY` to edge secrets.
   `payments_live`, `stripe_live_mode` and `auto_send_outreach` remain false.
 
 ## [0.14.0] — 2026-11-30

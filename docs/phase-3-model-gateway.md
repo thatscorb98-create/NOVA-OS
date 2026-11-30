@@ -1,9 +1,12 @@
 # Phase 3 — server-side model gateway with budget enforcement
 
-Status: **built 2026-11-30.** The wire client, the ledger functions and the
-`ai.probe` job exist and are covered by 19 unit tests. The migration has not
-been applied to the deployed database yet, and no call has reached NVIDIA,
-because the server-side key is the owner's to add.
+Status: **built and deployed 2026-11-30.** The wire client, the ledger functions
+and the `ai.probe` job exist and are covered by 19 unit tests. The migration is
+applied to the deployed database and was verified over psql (run `46357536147`:
+four autonomy migrations, `ai_reserve`/`ai_settle`/`ai_fail`/`ai_gateway_state`,
+the seven new `ai_ledger` columns, `ai_enabled` defaulting to false, no owner
+switched on). No call has reached NVIDIA, because the server-side key is the
+owner's to add.
 
 ## What this phase is for
 
@@ -126,9 +129,9 @@ request body carries no tools and no untrusted text in the system message.
 
 - **No call has been made.** Without `NIM_API_KEY` the gateway stops at
   `no_key`; `structuredCall` has only ever run against a fake transport.
-- **The migration is not applied.** Until the deploy workflow runs, `ai_reserve`,
-  `ai_settle`, `ai_fail` and `ai_gateway_state` do not exist on the deployed
-  database and `ai_enabled` is not a column there.
+- **The gateway has only ever run against a fake transport.** The objects exist on
+  the deployed database, but no request has been sent to NVIDIA and no
+  `ai_ledger` row beyond a refusal has been written.
 - **`response_format: json_object` is untested against this deployment.** Some
   NIM models accept it and some ignore it. The schema validator, not that field,
   is what decides, so an ignored field costs an extra rejected answer rather
