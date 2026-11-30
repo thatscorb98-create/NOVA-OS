@@ -1,6 +1,6 @@
-name: Apply phase 3 source patch
+name: Apply source patch
 
-# Applies .sync/p3?.b64 (gzip segments, in file-name order) to a branch and
+# Applies a set of gzip segments from .sync/ (in file-name order) to a branch and
 # pushes the resulting commit. This exists because a session may have no git
 # credentials: the patch rides in through the contents API as byte-verified
 # segments and the runner does the commit and the push.
@@ -15,6 +15,14 @@ on:
         description: 'Branch to apply the patch to'
         required: true
         default: 'nova/phase1-2'
+      part_glob:
+        description: 'Shell glob of the segments under .sync/'
+        required: true
+        default: '.sync/p3?.b64'
+      commit_message:
+        description: 'Commit message'
+        required: true
+        default: 'Apply the pending source patch'
 
 permissions:
   contents: write
@@ -33,19 +41,31 @@ jobs:
           fetch-depth: 0
 
       - name: Apply and commit
+        env:
+          PART_GLOB: ${{ inputs.part_glob }}
+          COMMIT_MESSAGE: ${{ inputs.commit_message }}
         run: |
           set -euo pipefail
           git fetch origin main:refs/remotes/origin/main
-          for f in a b c d e f g h i j k l; do
-            git show "origin/main:.sync/p3${f}.b64"
-          done | gunzip > "$RUNNER_TEMP/phase3.patch"
-          echo "patch bytes: $(wc -c < "$RUNNER_TEMP/phase3.patch")"
-          sha256sum "$RUNNER_TEMP/phase3.patch"
-          git apply --check "$RUNNER_TEMP/phase3.patch"
-          git apply "$RUNNER_TEMP/phase3.patch"
+          found=0
+          : > "$RUNNER_TEMP/delta.patch"
+          while read -r f; do
+            case "$f" in
+              $PART_GLOB)
+                echo "part: $f"
+                git show "origin/main:$f" >> "$RUNNER_TEMP/delta.patch"
+                found=$((found + 1))
+                ;;
+            esac
+          done < <(git ls-tree -r --name-only origin/main .sync/)
+          [ "$found" -gt 0 ] || { echo "::error::No segments matched $PART_GLOB."; exit 1; }
+          gunzip -c "$RUNNER_TEMP/delta.patch" > "$RUNNER_TEMP/patch.diff"
+          echo "patch bytes: $(wc -c < "$RUNNER_TEMP/patch.diff")"
+          sha256sum "$RUNNER_TEMP/patch.diff"
+          git apply --check "$RUNNER_TEMP/patch.diff"
+          git apply "$RUNNER_TEMP/patch.diff"
           git add -A
-          git -c user.name=nova -c user.email=nova@localhost \
-            commit -qm "Phase 3: server-side model gateway with budget enforcement"
+          git -c user.name=nova -c user.email=nova@localhost commit -qm "$COMMIT_MESSAGE"
           git log -1 --stat --oneline
 
       - name: Push the branch
