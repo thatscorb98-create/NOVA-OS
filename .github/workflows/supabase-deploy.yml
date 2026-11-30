@@ -11,9 +11,11 @@ name: Deploy Supabase backend
 #   SUPABASE_PROJECT_REF    the project ref, e.g. abcdefghijklmnop
 #   SUPABASE_DB_PASSWORD    the database password set when the project was created
 #
-# Optional secret:
-#   WORKER_SECRET           shared secret for the scheduler; generated on the
-#                           first run and stored as a function secret if absent
+# Required secret:
+#   WORKER_SECRET           shared secret for the scheduler. The deploy stops
+#                           before it touches anything if this is absent: a
+#                           rotated value would silently break every scheduled
+#                           caller, so it is never generated here.
 
 on:
   workflow_dispatch:
@@ -63,31 +65,7 @@ jobs:
           TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: |
-          set -euo pipefail
-          missing=""
-          [ -n "${TOKEN:-}" ] || missing="$missing SUPABASE_ACCESS_TOKEN"
-          [ -n "${PROJECT_REF:-}" ] || missing="$missing SUPABASE_PROJECT_REF"
-          [ -n "${DB_PASSWORD:-}" ] || missing="$missing SUPABASE_DB_PASSWORD"
-
-          if [ -n "$missing" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-              echo "::error::Cannot deploy. Missing repository secrets:$missing"
-              echo "Add them under Settings → Secrets and variables → Actions → Secrets."
-              exit 1
-            fi
-            echo "::warning::Skipping deploy. Missing repository secrets:$missing"
-            {
-              echo "### Supabase deploy skipped"
-              echo ""
-              echo "Missing secrets:$missing"
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          echo "configured=true" >> "$GITHUB_OUTPUT"
-
+        run: bash .github/scripts/check-config.sh
       # The action downloads the pinned release asset directly, so it never asks
       # the API what "latest" is. It is still allowed to fail: the next step
       # installs the same version from npm.
@@ -139,36 +117,25 @@ jobs:
         env:
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: bash .github/scripts/verify-schema.sh
+      # The worker and scheduler authenticate callers with this header value, so
+      # it must exist before the functions go live. A missing secret fails the
+      # deploy here instead of generating a new one: the scheduler and the phone
+      # app hold the previous value, and a quiet rotation leaves the backend
+      # running with a secret nobody can send.
+      - name: Require the shared worker secret
+        if: steps.config.outputs.configured == 'true'
+        env:
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
         run: |
           set -euo pipefail
-          conn=$(cat supabase/.temp/pooler-url)
-          conn=$(printf '%s' "$conn" | sed -E 's#://([^:/@]+):[^@]*@#://\1@#')
-          echo "psql host: $(printf '%s' "$conn" | sed -E 's#^[a-z]+://##; s#/.*$##')"
-          q() { psql -v ON_ERROR_STOP=1 -At "$conn" "$@"; }
+          if [ -z "${WORKER_SECRET:-}" ]; then
+            echo "::error::WORKER_SECRET is not set in this repository's Actions secrets, so the deployment stopped before deploying anything."
+            echo "::error::Add a repository secret named WORKER_SECRET (Settings → Secrets and variables → Actions) with the value the scheduler already sends, then run this workflow again."
+            exit 1
+          fi
+          echo "WORKER_SECRET is present; the existing value is reused and never printed."
 
-          echo "Migration versions:"
-          q -c "select version from supabase_migrations.schema_migrations where version in ('20261130120000','20261130140000','20261130150000') order by version;" | tee /tmp/versions.txt
-          [ "$(wc -l < /tmp/versions.txt | tr -d ' ')" = "3" ] || { echo "::error::Expected migrations 20261130120000, 20261130140000 and 20261130150000 to be applied."; exit 1; }
-
-          echo "Rehearsal and scoreboard functions:"
-          q -c "select proname from pg_proc where proname in ('scoreboard','start_rehearsal_run','resume_rehearsal_run','record_rehearsal_stage','record_rehearsal_placement') order by proname;" | tee /tmp/functions.txt
-          [ "$(wc -l < /tmp/functions.txt | tr -d ' ')" = "5" ] || { echo "::error::Expected scoreboard() and the four rehearsal functions to exist."; exit 1; }
-
-          echo "New tables:"
-          q -c "select tablename from pg_tables where schemaname = 'public' and tablename in ('ai_ledger','audit_runs') order by tablename;" | tee /tmp/tables.txt
-          [ "$(wc -l < /tmp/tables.txt | tr -d ' ')" = "2" ] || { echo "::error::Expected ai_ledger and audit_runs to exist."; exit 1; }
-
-          echo "New columns:"
-          q -c "select table_name || '.' || column_name from information_schema.columns where (table_name = 'audit_runs' and column_name in ('kind','stage','next_action')) or (table_name = 'orders' and column_name = 'owner_minutes') or (table_name = 'discovery_runs' and column_name = 'provider_calls') order by 1;" | tee /tmp/columns.txt
-          [ "$(wc -l < /tmp/columns.txt | tr -d ' ')" = "5" ] || { echo "::error::Expected the phase 1 and phase 2 columns to exist."; exit 1; }
-
-          shape=$(q -c "select pg_get_function_result(oid) from pg_proc where proname = 'scoreboard';")
-          echo "scoreboard() returns: $shape"
-          [ "$shape" = "jsonb" ] || { echo "::error::scoreboard() should return jsonb, got '$shape'."; exit 1; }
-
-      # The worker and scheduler authenticate callers with this header value, so
-      # it must exist before the functions go live. A new value is generated only
-      # when no secret is provided, and it is never echoed.
       - name: Configure worker secret
         if: steps.config.outputs.configured == 'true'
         env:
@@ -177,13 +144,7 @@ jobs:
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
           set -euo pipefail
-          value="${WORKER_SECRET:-}"
-          if [ -z "$value" ]; then
-            value=$(openssl rand -hex 32)
-            echo "::warning::WORKER_SECRET was not set, so a new one was generated for this deployment and was not printed."
-            echo "::warning::Add a repository secret named WORKER_SECRET to keep it stable across deployments; otherwise it rotates on every deploy and any external scheduler holding the old value stops working."
-          fi
-          supabase secrets set WORKER_SECRET="$value" --project-ref "$PROJECT_REF"
+          supabase secrets set WORKER_SECRET="$WORKER_SECRET" --project-ref "$PROJECT_REF"
 
       - name: Discover edge functions
         id: functions
@@ -215,21 +176,4 @@ jobs:
         env:
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           FUNCTIONS: ${{ steps.functions.outputs.names }}
-        run: |
-          set -euo pipefail
-          url="https://${PROJECT_REF}.supabase.co/functions/v1/health"
-          body=$(curl -fsS --max-time 60 -H 'accept: application/json' "$url")
-          echo "$body" | jq .
-          echo "$body" | jq -e '.ok == true' >/dev/null
-
-          {
-            echo "### Supabase backend deployed"
-            echo ""
-            echo "- Migrations applied"
-            printf -- '- Functions: '
-            for name in $FUNCTIONS; do printf '\`%s\` ' "$name"; done
-            echo ""
-            echo "- Health: \`$url\` returned ok"
-            echo ""
-            echo "Next: open **Cloud → Open setup guide** in the app and paste the Project URL and Publishable key."
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: bash .github/scripts/smoke-health.sh
