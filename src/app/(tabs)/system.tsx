@@ -11,6 +11,9 @@ import { StatusDot } from '@/components/ui/Bits';
 import { FadeInView } from '@/components/ui/FadeInView';
 import { NeonButton } from '@/components/ui/NeonButton';
 import { AGENTS } from '@/data/agents';
+import * as cloudApi from '@/lib/cloud/api';
+import { getSupabase } from '@/lib/cloud/client';
+import type { CloudAiGatewayState } from '@/lib/cloud/types';
 import { countMemoriesByScope } from '@/lib/memory';
 import { NIM_MODELS } from '@/lib/model/models';
 import { useAgentRuntime } from '@/store/agent-runtime';
@@ -85,6 +88,34 @@ export default function SystemScreen() {
   const runtime = useAgentRuntime();
   const cloud = useCloud();
   const memoryCounts = countMemoriesByScope(memories);
+  const [ai, setAi] = React.useState<CloudAiGatewayState | null>(null);
+
+  // The AI panel is a live summary: switch, spend and the last call. A failure
+  // here never blocks the screen — it just leaves the summary blank.
+  const signedIn = cloud.session !== null;
+
+  React.useEffect(() => {
+    const client = getSupabase();
+    if (!client || !signedIn) {
+      setAi(null);
+      return;
+    }
+
+    let active = true;
+
+    cloudApi
+      .loadAiGateway(client)
+      .then((next) => {
+        if (active) setAi(next);
+      })
+      .catch(() => {
+        if (active) setAi(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [signedIn]);
 
   const modelLabel =
     NIM_MODELS.find((model) => model.id === runtime.model)?.label ?? runtime.model;
@@ -274,9 +305,49 @@ export default function SystemScreen() {
       </FadeInView>
 
       <FadeInView delay={60} style={{ marginTop: spacing.xxl }}>
+        <SectionHeader label="AI gateway" actionLabel="Open" onAction={() => router.push('/ai')} />
+        <Panel accent={ai?.aiEnabled ? colors.success : colors.amber}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot color={ai?.aiEnabled ? colors.success : colors.amber} size={7} />
+            <AppText variant="heading">
+              {ai ? (ai.aiEnabled ? 'MODEL CALLS ON' : 'MODEL CALLS OFF') : 'NOT READ YET'}
+            </AppText>
+          </View>
+          <AppText variant="caption" style={{ marginTop: spacing.sm }}>
+            Every model call the server makes is switched on and budgeted here. Each call is
+            charged against the budget before it is made and recorded with what it cost; a reply
+            that breaks its schema is not used.
+          </AppText>
+          {ai ? (
+            <View style={{ marginTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.hairline }}>
+              <InfoRow
+                label="Spent"
+                value={`${ai.spendCents}¢ of ${ai.budgetCents}¢`}
+                color={ai.remainingCents === 0 ? colors.amber : colors.text}
+              />
+              <InfoRow label="Remaining" value={`${ai.remainingCents}¢`} color={colors.cyan} />
+              <InfoRow
+                label="Last call"
+                value={ai.recent[0] ? `${ai.recent[0].purpose} · ${ai.recent[0].status}` : 'None yet'}
+                color={ai.recent[0] ? colors.textMuted : colors.textDim}
+              />
+            </View>
+          ) : null}
+          <View style={{ marginTop: spacing.md }}>
+            <NeonButton
+              label="Switch, budget and recent calls"
+              icon="sparkles-outline"
+              variant="ghost"
+              onPress={() => router.push('/ai')}
+            />
+          </View>
+        </Panel>
+      </FadeInView>
+
+      <FadeInView delay={90} style={{ marginTop: spacing.xxl }}>
         <SectionHeader label="Build" />
         <Panel>
-          <InfoRow label="Version" value={`${APP_VERSION} · Phase Three`} />
+          <InfoRow label="Version" value={`${APP_VERSION} · Phase Four`} />
           <InfoRow label="Platform" value={`${Platform.OS} ${String(Platform.Version)}`} />
           <InfoRow label="Runtime" value="Expo · React Native" />
           <InfoRow

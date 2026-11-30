@@ -26,6 +26,7 @@ import type {
   CloudProductionFile,
   CloudProductionJob,
   CloudProductionQa,
+  CloudAiGatewayState,
   CloudOutreachMessage,
   CloudScoreboard,
   CloudPaymentIntent,
@@ -1414,4 +1415,53 @@ export async function productionFileUrl(
   if (error) throw new Error(describeCloudError(error));
   if (!data?.signedUrl) throw new Error('No download link was created.');
   return data.signedUrl;
+}
+
+/* --------------------------------------------------- Autonomy phase 3 gateway */
+
+/**
+ * The owner's AI switch, budget, spend and the last ten calls. One owner-scoped
+ * read: `ai_gateway_state()` returns nulls-as-zero and an empty list rather than
+ * failing when nothing has run yet.
+ */
+export async function loadAiGateway(client: SupabaseClient): Promise<CloudAiGatewayState> {
+  const { data, error } = await client.rpc('ai_gateway_state', { p_owner_id: null });
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('The gateway state returned nothing.');
+  return data as CloudAiGatewayState;
+}
+
+/**
+ * Flip the switch and/or set the budget. The database refuses a zero budget with
+ * the switch on and a budget below what was already spent, so the same rules
+ * hold whether this is called from the panel or by hand.
+ */
+export async function setAiGateway(
+  client: SupabaseClient,
+  enabled: boolean,
+  budgetCents: number,
+): Promise<CloudAiGatewayState> {
+  const { data, error } = await client.rpc('set_ai_gateway', {
+    p_enabled: enabled,
+    p_budget_cents: Math.max(0, Math.round(budgetCents)),
+  });
+
+  if (error) throw new Error(describeCloudError(error));
+  if (!data) throw new Error('The gateway state returned nothing.');
+  return data as CloudAiGatewayState;
+}
+
+/** Queue one `ai.probe`. Each tap is its own probe, so it gets its own key. */
+export async function queueAiProbe(client: SupabaseClient): Promise<string | null> {
+  const { data, error } = await client.rpc('enqueue_agent_job', {
+    p_kind: 'ai.probe',
+    p_payload: { source: 'app-panel' },
+    p_idempotency_key: `probe:${Date.now()}`,
+    p_priority: 150,
+  });
+
+  if (error) throw new Error(describeCloudError(error));
+
+  const job = data as { id?: string } | null;
+  return job?.id ?? null;
 }

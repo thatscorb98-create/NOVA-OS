@@ -79,6 +79,7 @@ export default function RootLayout() {
               <Stack.Screen name="delivery" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="studio" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen name="finance" options={{ animation: 'slide_from_right' }} />
+              <Stack.Screen name="ai" options={{ animation: 'slide_from_right' }} />
               <Stack.Screen
                 name="core"
                 options={{ presentation: 'modal', animation: 'slide_from_bottom' }}

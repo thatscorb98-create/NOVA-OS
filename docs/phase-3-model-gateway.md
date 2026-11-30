@@ -1,6 +1,6 @@
 # Phase 3 — server-side model gateway with budget enforcement
 
-Status: **built and deployed 2026-11-30.** The wire client, the ledger functions
+Status: **built and deployed 2026-11-30, with the app panel in 0.15.0 (27).** The wire client, the ledger functions
 and the `ai.probe` job exist and are covered by 19 unit tests. The migration is
 applied to the deployed database and was verified over psql (run `46357536147`:
 four autonomy migrations, `ai_reserve`/`ai_settle`/`ai_fail`/`ai_gateway_state`,
@@ -124,6 +124,19 @@ The tests that answer the roadmap's exit test:
 Also covered: duplicate idempotency keys, a missing key, retryable 5xx versus a
 non-retried 401, bounded attempts on timeout, prompt hashing, and that the
 request body carries no tools and no untrusted text in the system message.
+
+## The panel (0.15.0)
+
+**System → AI gateway** reads `ai_gateway_state()` and writes through
+`set_ai_gateway(p_enabled, p_budget_cents)`. The function repeats the gateway's
+own guards — a zero budget cannot be switched on, the budget cannot be cut below
+money already spent, the ceiling is 100000 cents — so the panel cannot put the
+owner in a state the worker would refuse. The screen shows spend against budget,
+the remaining allowance, the last ten calls (purpose, status, validator, tokens,
+cost) and a **probe** button that queues `ai.probe`, optionally draining the
+worker so the result appears immediately. The System tab carries a summary of
+the same state. Switching off takes effect on the next call: `ai_reserve` checks
+the switch under a row lock before anything is sent.
 
 ## What is not proven
 

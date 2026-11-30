@@ -18,6 +18,7 @@ import { novaOrchestrate, relayPlanRetention } from './handlers/orchestrator.ts'
 import { auditRun } from './handlers/audit.ts';
 import { rehearsalRun } from './handlers/rehearsal.ts';
 import { aiProbe } from './handlers/gateway.ts';
+import { sterlingAnalyze } from './handlers/analyst.ts';
 
 /**
  * Job handlers.
@@ -82,6 +83,7 @@ export const HANDLERS: Record<string, JobHandler> = {
   'atlas.discover': atlasDiscover,
   'atlas.research': atlasResearch,
   'sterling.score': sterlingScore,
+  'sterling.analyze': sterlingAnalyze,
   'echo.draft_email': echoDraftEmail,
   'echo.draft_follow_up': echoDraftFollowUp,
   'closer.draft_reply': closerDraftReply,

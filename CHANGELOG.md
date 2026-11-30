@@ -2,11 +2,12 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
-## [Unreleased]
+## [0.15.0] — 2026-11-30
 
-Autonomy roadmap **phase 3 — server-side model gateway with budget enforcement**.
-No APK change, so `versionCode` stays 26 and the version stays 0.14.0. Evidence:
-`docs/phase-3-model-gateway.md`.
+Twenty-seventh Android release (`versionCode` 27). Autonomy roadmap **phase 3 —
+server-side model gateway with budget enforcement** (first shipped as 0.14.0 code),
+its **System → AI panel**, and **phase 4 — lead facts and `sterling.analyze`**.
+Evidence: `docs/phase-3-model-gateway.md`, `docs/phase-4-lead-analyst.md`.
 
 ### Added
 
@@ -30,6 +31,24 @@ No APK change, so `versionCode` stays 26 and the version stays 0.14.0. Evidence:
 - **`ai.probe` job** — one instruction, one strict two-field schema, reports
   whether the model's own word count matched. 19 unit tests in
   `supabase/functions/tests/llm_gateway_test.ts`.
+- **System → AI panel** (`/ai`, `src/app/ai.tsx`) and a summary panel on the
+  System tab. Switch the gateway on and off, set the budget in currency units,
+  see spent/remaining and the last ten calls with purpose, status, validator,
+  tokens and cost, and queue a probe (optionally draining the worker). Writes go
+  through `set_ai_gateway()`, which refuses a zero budget with the switch on and
+  a budget below what was already spent.
+- **Phase 4 — `lead_facts`.** Owner-scoped facts extracted by code from the
+  evidence `atlas.research` just stored (phone, address, hours, services, price
+  signal, about, contact), deduped per lead and traceable to a source URL. The
+  model never writes one.
+- **`sterling.analyze`** — STERLING picks one *enabled* catalogue service using
+  only stored facts, cites at most six fact ids, and returns five fields. The
+  service id is an enum of the owner's enabled catalogue inside the schema; fact
+  ids are checked against this lead; a rationale that states a price is refused;
+  low-confidence, fact-less, switched-off or failed calls record the
+  deterministic fallback from `sterling.score` instead. `leads.analysis`,
+  `analysis_at`, `analysis_confidence` and a `lead_research` row record each
+  verdict, and a disqualify demotes a qualified lead to `rejected`.
 
 ### Fixed
 
@@ -42,10 +61,12 @@ No APK change, so `versionCode` stays 26 and the version stays 0.14.0. Evidence:
 
 ### Notes
 
-- The migration is applied and verified on the deployed database (run
-  `46357536147`). No call has reached NVIDIA: the gateway stops at `no_key` until
-  the owner adds `NIM_API_KEY` to edge secrets.
-  `payments_live`, `stripe_live_mode` and `auto_send_outreach` remain false.
+- The phase 3 migration is applied and verified on the deployed database (run
+  `46357536147`); phase 4's migrations are applied by the deploy workflow. No call
+  has reached NVIDIA: the gateway stops at `no_key` until the owner adds
+  `NIM_API_KEY` to edge secrets, and the analyst records its fallback meanwhile.
+  `payments_live`, `stripe_live_mode` and `auto_send_outreach` remain false. The
+  phase 1 and 2 exit tests are still outstanding.
 
 ## [0.14.0] — 2026-11-30
 

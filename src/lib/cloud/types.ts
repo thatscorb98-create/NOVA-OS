@@ -796,6 +796,31 @@ export const FUNNEL_LABELS: Record<string, string> = {
   delivered_final: 'Delivered',
 };
 
+/* ------------------------------------------------ Autonomy phase 3: AI gateway */
+
+export interface CloudAiCall {
+  id: string;
+  purpose: string;
+  model: string;
+  cents: number;
+  status: string;
+  validator: 'pass' | 'fail' | 'skipped' | null;
+  tokens_in: number;
+  tokens_out: number;
+  attempts: number;
+  error: string | null;
+  created_at: string;
+}
+
+/** Exactly what `ai_gateway_state()` returns, in cents. */
+export interface CloudAiGatewayState {
+  aiEnabled: boolean;
+  budgetCents: number;
+  spendCents: number;
+  remainingCents: number;
+  recent: CloudAiCall[];
+}
+
 export const AUTONOMY_MODES: { key: AutonomyMode; label: string; note: string }[] = [
   { key: 'paused', label: 'Paused', note: 'Nothing runs except recovery jobs.' },
   { key: 'intelligence', label: 'Intelligence', note: 'Discover, research, score and draft only.' },

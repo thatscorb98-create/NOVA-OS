@@ -1,5 +1,6 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
+import { extractFacts } from '../facts.ts';
 import type { JobContext, JobHandler } from '../jobs.ts';
 import { searchBusinesses } from '../providers/search.ts';
 import { domainOf, fetchPageEvidence, normalizeUrl } from '../providers/website.ts';
@@ -14,11 +15,14 @@ import {
  * Phase 2 handlers.
  *
  *   atlas.discover  → search public web results, keep real businesses, dedupe
- *   atlas.research  → fetch one public page, store evidence with timestamps
+ *   atlas.research  → fetch one public page, store evidence and facts
  *   sterling.score  → deterministic 0–100 score and a catalog recommendation
  *
- * Chain: discover → research:<leadId> → score:<leadId>. Every step is a real
- * request whose output is stored; nothing is inferred when a step fails.
+ * Chain: discover → research:<leadId> → score:<leadId> → analyze:<leadId>.
+ * Every step is a real request whose output is stored; nothing is inferred when
+ * a step fails. Research also extracts `lead_facts` from the evidence it just
+ * stored, so the analyst (phase 4) reasons over rows that exist rather than
+ * over a retelling of the page.
  */
 
 interface SettingsRow {
@@ -319,6 +323,7 @@ export const atlasResearch: JobHandler = async (ctx: JobContext) => {
   }
 
   let pageOk = false;
+  const pageEmails: string[] = [];
 
   if (lead.website) {
     const result = await fetchPageEvidence(lead.website as string);
@@ -349,6 +354,8 @@ export const atlasResearch: JobHandler = async (ctx: JobContext) => {
         .eq('owner_id', ownerId);
 
       for (const email of page.emails) {
+        pageEmails.push(email);
+
         const { error: contactError } = await ctx.admin.from('contacts').insert({
           owner_id: ownerId,
           lead_id: leadId,
@@ -394,6 +401,37 @@ export const atlasResearch: JobHandler = async (ctx: JobContext) => {
     }
   }
 
+  // Facts come from the evidence rows that were just stored, so every fact can
+  // be traced back to a source URL and a capture time. A repeated fact is not
+  // an error: the unique index keeps one row per (lead, kind, value).
+  const extractedFacts = extractFacts([
+    {
+      title: lead.business_name as string,
+      description: null,
+      text: evidence.map((row) => row.excerpt ?? '').filter(Boolean).join(' \n '),
+      emails: pageEmails,
+    },
+  ]);
+
+  let factsStored = 0;
+
+  for (const fact of extractedFacts) {
+    const { error: factError } = await ctx.admin.from('lead_facts').insert({
+      owner_id: ownerId,
+      lead_id: leadId,
+      kind: fact.kind,
+      value: fact.value,
+      source_url: evidence[0]?.source_url ?? ((lead.website as string) || null),
+      fetched_at: now,
+      verified: false,
+    });
+
+    if (!factError) factsStored += 1;
+    else if (factError.code !== '23505') {
+      await ctx.log('warn', `Could not store a fact: ${factError.message}`);
+    }
+  }
+
   await ctx.admin.rpc('enqueue_agent_job', {
     p_kind: 'sterling.score',
     p_payload: { leadId },
@@ -405,10 +443,11 @@ export const atlasResearch: JobHandler = async (ctx: JobContext) => {
   await ctx.log('info', pageOk ? 'Website evidence captured.' : 'Lead researched without page access.', {
     leadId,
     sources: evidence.length,
+    facts: factsStored,
     pageOk,
   });
 
-  return { leadId, pageOk, sources: evidence.length };
+  return { leadId, pageOk, sources: evidence.length, facts: factsStored };
 };
 
 export const sterlingScore: JobHandler = async (ctx: JobContext) => {
@@ -527,6 +566,17 @@ export const sterlingScore: JobHandler = async (ctx: JobContext) => {
       await ctx.log('warn', `Could not open a deal: ${dealError.message}`);
     }
   }
+
+  // Phase 4: the analyst reads the stored facts and recommends one enabled
+  // service. It runs even with the AI switch off, because its fallback is the
+  // deterministic recommendation the score already made.
+  await ctx.admin.rpc('enqueue_agent_job', {
+    p_kind: 'sterling.analyze',
+    p_payload: { leadId },
+    p_idempotency_key: `analysis:${leadId}:${result.score}`,
+    p_priority: 140,
+    p_owner_id: ownerId,
+  });
 
   await ctx.log(
     'info',

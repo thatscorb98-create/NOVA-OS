@@ -436,6 +436,28 @@ switch, the budget and the last ten calls. The owner must add `NIM_API_KEY` to
 edge secrets before any call leaves the building. Detail:
 `docs/phase-3-model-gateway.md`.
 
+The switch no longer needs SQL: **System → AI gateway** (or the summary panel on
+the System tab) shows the switch, the spend against the budget and the last ten
+calls with their status, validator, tokens and cost, and queues a probe. It
+writes through `set_ai_gateway()`, which refuses a zero budget with the switch on
+and a budget cut below money already spent.
+
+### Lead analyst (autonomy phase 4)
+
+`atlas.research` now also stores `lead_facts`: one short statement per row
+(phone, address, opening hours, service line, price signal, about copy, contact
+address) extracted by code from the evidence it just captured — never written by
+a model. `sterling.analyze` then asks the gateway to pick one **enabled**
+catalogue service for the lead, citing at most six fact ids. The service id is an
+enum of the owner's enabled catalogue inside the schema, fact ids are checked
+against this lead, and a rationale that states a price is refused. With the
+switch off, no key, no budget, a failed call or a broken answer, the handler
+records the deterministic fallback from `sterling.score` instead and says so on
+the lead and in the event log. Verdicts land in `leads.analysis`
+(`analysis_at`, `analysis_confidence`) and as a `lead_research` row; a
+disqualify demotes a qualified lead to `rejected`. Detail:
+`docs/phase-4-lead-analyst.md`.
+
 ### Studio (Phase 6)
 
 A verified paid order creates a production job. When production is armed, the
