@@ -11,6 +11,33 @@ Phase numbers in that file are authoritative. Some older pages under `docs/`
 use the repository's earlier labels for the replies/pipeline work and for
 delivery tracking; do not renumber the roadmap to match them.
 
+## The owner's autonomy roadmap
+
+A second roadmap arrived from the owner on 2026-11-30:
+[`docs/Local-Reach-Workshop-Autonomy-Roadmap.md`](docs/Local-Reach-Workshop-Autonomy-Roadmap.md).
+It covers what the older roadmap did not: the cold-email safety baseline, the
+end-to-end rehearsal harness, the measurement layer, a server-side model gateway
+and guarded outreach copy. Read it after the build roadmap and treat both as the
+plan of record — the older file for features, this one for safety, measurement
+and model work.
+
+| Autonomy roadmap phase | Status |
+| --- | --- |
+| 0 — Safety baseline (`is_test`, compliance fields, `List-Unsubscribe`, bounce/complaint breaker, freshness and geography gates, resolve the `search` function) | **Not started — the next thing to build** |
+| 1 — End-to-end rehearsal harness | Not started |
+| 2 — Measurement layer and Scoreboard | Not started |
+| 3 — Server-side model gateway with budget enforcement | Not started |
+| 4 — Lead analyst and service matcher | Not started |
+| 5 — Guarded, A/B-tested outreach copy | Not started |
+| 6 — Controlled live sending | Not started |
+| 7 — Autonomous reply handling and deal securing | Not started |
+| 8 — Autonomy ramp | Not started |
+| 9 — Delivery quality | Not started |
+
+Update this table in the same way as the phase table below. Phase 0 is a
+prerequisite for any live send: `payments_live`, `stripe_live_mode` and
+`auto_send_outreach` stay false until the owner flips them after an exit test.
+
 ## Saved commands
 
 [`docs/agent-playbook.md`](docs/agent-playbook.md) holds the commands that were
@@ -34,6 +61,7 @@ Last updated 2026-11-28.
 | 7 — Delivery and retention | Done; private links, delivery email, revision re-production, receipt/review/recurring retention, customer revisions from the link, revocation and history | `docs/phase-7-delivery.md` |
 | 8 — Autonomous company loop | Done; scheduler-driven `nova.orchestrate`, one gated action per cycle, company-cycle checkpoints and the AI spending cap | `docs/phase-8-autonomy.md` |
 | 9 — Audit and dry-run | **Started; dry-run audit built and verified locally. In-app Supabase setup added. Controlled live run still blocked: the project's schema/functions are not deployed and search, email and Stripe keys are missing.** | `docs/phase-9-audit.md` |
+| 13 — Reply inbox polling and weekly send limit (feature batch) | Done; `closer.check_inbox` records replies through the webhook's own function and a rolling seven-day email cap is enforced by the send gate. `deno test` 16/16 and `tsc` pass; the inbox read has not been called against a live inbox. | `docs/phase-13-inbox-loop-and-weekly-cap.md` |
 
 Update this table when a phase completes. A phase is done only when its
 checks were actually executed and its evidence page exists.

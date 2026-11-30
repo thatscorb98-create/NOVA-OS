@@ -19,6 +19,7 @@ const JOB_AGENT: Record<string, { agent: AgentId; label: string }> = {
   'relay.record_payment': { agent: 'relay', label: 'Recording a payment' },
   'relay.plan_retention': { agent: 'relay', label: 'Planning retention' },
   'forge.produce': { agent: 'forge', label: 'Producing paid work' },
+  'sentinel.verify_lead': { agent: 'sentinel', label: 'Verifying a lead is a real business' },
   'sentinel.qa': { agent: 'sentinel', label: 'Checking quality' },
   'audit.run': { agent: 'sentinel', label: 'Running the audit' },
   'system.health_sweep': { agent: 'relay', label: 'Recovering the queue' },

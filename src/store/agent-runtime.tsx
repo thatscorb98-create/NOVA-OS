@@ -18,21 +18,27 @@ import {
   parseMissionReview,
   strandedTasks,
 } from '@/lib/mission';
+import { getSupabase } from '@/lib/cloud/client';
 import {
   chatCompletion,
+  chatCompletionStream,
   describeModelError,
   ModelError,
+  type CompletionResult,
   type ModelMessage,
   type ModelToolCall,
+  type TokenHandler,
 } from '@/lib/model/client';
 import { deleteApiKey, readApiKey, writeApiKey } from '@/lib/model/secure-key';
 import { toolDefinitionsFor } from '@/lib/model/tools';
+import { useCloud } from '@/store/cloud-store';
 import { useNova } from '@/store/nova-store';
 import type {
   Agent,
   AgentId,
   AgentToolId,
   Message,
+  MessageFile,
   Mission,
   MissionApproval,
   MissionBudget,
@@ -53,6 +59,18 @@ import type {
 
 const MAX_HISTORY = 14;
 const MAX_TOOL_STEPS = 5;
+
+/** Reply text currently arriving, shown live in the conversation. */
+export interface StreamState {
+  key: string;
+  text: string;
+}
+
+interface ExecuteOptions {
+  onToken?: TokenHandler;
+  onReset?: () => void;
+  files?: MessageFile[];
+}
 
 export interface RuntimeResult {
   ok: boolean;
@@ -78,11 +96,12 @@ interface AgentRuntimeValue {
   model: string;
   hasKey: boolean;
   keyLoaded: boolean;
+  streaming: StreamState | null;
   setModel: (model: string) => void;
   saveKey: (key: string) => Promise<RuntimeResult>;
   removeKey: () => Promise<void>;
   testConnection: () => Promise<RuntimeResult>;
-  sendNovaMessage: (text: string) => Promise<RuntimeResult>;
+  sendNovaMessage: (text: string, files?: MessageFile[]) => Promise<RuntimeResult>;
   sendAgentMessage: (agentId: AgentId, text: string) => Promise<RuntimeResult>;
   runMission: (missionId: string) => Promise<RuntimeResult>;
   approveMission: (missionId: string) => Promise<RuntimeResult>;
@@ -110,6 +129,26 @@ function parseArguments(raw: string): Record<string, unknown> {
   }
 }
 
+/**
+ * The edge function's own error body when supabase-js only reports a non-2xx
+ * status. Keeps the tool result actionable instead of "Edge Function returned a
+ * non-2xx status code".
+ */
+async function readFunctionError(error: unknown): Promise<string> {
+  const context = (error as { context?: { json?: () => Promise<unknown> } }).context;
+
+  if (context?.json) {
+    try {
+      const body = (await context.json()) as { error?: unknown };
+      if (typeof body?.error === 'string' && body.error.length > 0) return body.error;
+    } catch {
+      // fall through to the transport message
+    }
+  }
+
+  return error instanceof Error ? error.message : 'the search function is unavailable';
+}
+
 function toModelHistory(messages: Message[]): ModelMessage[] {
   return messages
     .filter((message) => message.role !== 'system' && message.text.trim().length > 0)
@@ -129,10 +168,17 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
   const novaRef = useRef(nova);
   novaRef.current = nova;
 
+  // The cloud provider sits above this one; a ref keeps the tool engine stable
+  // while still letting request_leads write to the real company settings.
+  const cloud = useCloud();
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
+
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [keyLoaded, setKeyLoaded] = useState(false);
   const [busy, setBusy] = useState<Record<string, number>>({});
   const [lastError, setLastError] = useState<string | null>(null);
+  const [streaming, setStreaming] = useState<StreamState | null>(null);
 
   const apiKeyRef = useRef<string | null>(null);
   const modelRef = useRef(nova.settings.model);
@@ -178,7 +224,12 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
   const engine = useMemo(() => {
     const current = () => novaRef.current;
 
-    function buildSystemPrompt(agent: Agent, query = '', projectId?: string): string {
+    function buildSystemPrompt(
+      agent: Agent,
+      query = '',
+      projectId?: string,
+      files: MessageFile[] = [],
+    ): string {
       const state = current();
       const projects = state.projects
         .slice(0, 8)
@@ -213,7 +264,15 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
         notes
           ? `Your persistent memory, recalled for this turn:\n${notes}\nUse it when relevant; do not recite it unless asked.`
           : 'Your persistent memory is empty. Save durable facts with save_memory.',
-        'Rules: never invent a tool result or claim an action happened unless a tool returned it. If the owner refers to earlier work, preferences or previous conversations, call recall_memory before answering. If a request needs live web access, data or execution you do not have, say exactly what is missing.',
+        files.length > 0
+          ? `Files the owner attached to this conversation: ${files
+              .map(
+                (file) =>
+                  `${file.name} (${file.text.length} characters${file.truncated ? ', first part only' : ''})`,
+              )
+              .join('; ')}. Call read_file with the exact name before answering anything about them, and never describe a file you have not read.`
+          : 'No files are attached to this conversation. If the owner asks about a local file, tell them to attach it with the paperclip in the chat.',
+        'Rules: never invent a tool result or claim an action happened unless a tool returned it. If the owner refers to earlier work, preferences or previous conversations, call recall_memory before answering. Use web_search for anything needing current information and cite the URLs it actually returned; if it fails, say why instead of guessing. If a request needs data or execution you do not have, say exactly what is missing.',
       ].join('\n\n');
     }
 
@@ -325,6 +384,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
       agent: Agent,
       call: ModelToolCall,
       steps: string[],
+      files: MessageFile[],
     ): Promise<string> {
       const state = current();
       const args = parseArguments(call.arguments);
@@ -504,6 +564,124 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
           return `Completed work from ${target.toUpperCase()} (${modelRef.current}):\n\n${output.text ?? ''}`;
         }
 
+        case 'web_search': {
+          const query = String(args.query ?? '').trim();
+          if (query.length < 2) return 'Give web_search a query of at least 2 characters.';
+
+          const client = getSupabase();
+          if (!client) {
+            return 'Live search needs the Supabase connection. Open Cloud → Open setup guide, then try again.';
+          }
+
+          const requested = Number(args.limit);
+          const limit = Number.isFinite(requested)
+            ? Math.min(Math.max(1, Math.trunc(requested)), 10)
+            : 5;
+
+          try {
+            const { data, error } = await client.functions.invoke('search', {
+              body: { query, limit },
+            });
+
+            if (error) {
+              const detail = await readFunctionError(error);
+              steps.push(`Web search failed: ${truncate(detail, 120)}`);
+              return `Live search failed: ${detail}. Tell the owner search is unavailable; do not answer from memory as if you had searched.`;
+            }
+
+            const payload = (data ?? {}) as {
+              hits?: { title?: string; url?: string; snippet?: string }[];
+            };
+            const hits = (payload.hits ?? []).filter((hit) => Boolean(hit?.url));
+
+            if (hits.length === 0) {
+              steps.push(`Web search found nothing for "${truncate(query, 60)}"`);
+              return `The live web search returned no results for "${query}". Say that plainly instead of inventing sources.`;
+            }
+
+            steps.push(`Searched the web for "${truncate(query, 60)}" (${hits.length} results)`);
+            return JSON.stringify({
+              query,
+              results: hits.slice(0, limit).map((hit) => ({
+                title: hit.title ?? '',
+                url: hit.url ?? '',
+                snippet: truncate(hit.snippet ?? '', 400),
+              })),
+            });
+          } catch (thrown) {
+            const message = describeModelError(thrown);
+            steps.push(`Web search failed: ${truncate(message, 120)}`);
+            return `Live search failed: ${message}`;
+          }
+        }
+
+        case 'request_leads': {
+          const requested = Math.trunc(Number(args.count));
+          const count = Math.max(1, Math.min(200, Number.isFinite(requested) ? requested : 0));
+
+          if (!requested) {
+            return 'request_leads needs a count between 1 and 200.';
+          }
+
+          if (!cloudRef.current.session) {
+            return 'The cloud is not signed in on this phone, so no lead run can be queued. Sign in on the Cloud screen, then ask again.';
+          }
+
+          const query = typeof args.query === 'string' ? args.query.trim() : '';
+          const result = await cloudRef.current.requestLeads(count, query || undefined);
+
+          if (!result.ok) {
+            steps.push('Lead request failed');
+            return `The lead request did not go through: ${result.error ?? 'unknown error'}`;
+          }
+
+          steps.push(`Queued a lead request for ${count}`);
+          return result.detail ?? `Queued a lead request for ${count}.`;
+        }
+
+        case 'list_files': {
+          if (files.length === 0) {
+            return 'No files are attached to this conversation. Ask the owner to attach one with the paperclip in the chat.';
+          }
+
+          return JSON.stringify(
+            files.map((file) => ({
+              name: file.name,
+              characters: file.text.length,
+              bytes: file.size,
+              truncated: file.truncated,
+            })),
+          );
+        }
+
+        case 'read_file': {
+          const name = String(args.name ?? '').trim();
+          if (!name) return 'Give read_file the exact file name. Call list_files first if unsure.';
+
+          const file =
+            files.find((entry) => entry.name === name) ??
+            files.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+
+          if (!file) {
+            const names = files.map((entry) => entry.name).join(', ') || 'none';
+            return `No attached file is named "${name}". Attached files: ${names}.`;
+          }
+
+          const requestedOffset = Number(args.offset);
+          const offset = Number.isFinite(requestedOffset)
+            ? Math.max(0, Math.trunc(requestedOffset))
+            : 0;
+          const chunk = file.text.slice(offset, offset + 8000);
+
+          steps.push(`Read ${file.name}${offset > 0 ? ` from ${offset}` : ''}`);
+
+          if (!chunk) {
+            return `Offset ${offset} is past the end of ${file.name} (${file.text.length} characters).`;
+          }
+
+          return chunk;
+        }
+
         default:
           return `Unknown tool "${call.name}".`;
       }
@@ -515,6 +693,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
       history: Message[],
       toolIds: AgentToolId[],
       projectId?: string,
+      options: ExecuteOptions = {},
     ): Promise<RunOutput> {
       const key = apiKeyRef.current;
       if (!key) {
@@ -526,26 +705,48 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
 
       const startedAt = Date.now();
       const messages: ModelMessage[] = [
-        { role: 'system', content: buildSystemPrompt(agent, prompt, projectId) },
+        { role: 'system', content: buildSystemPrompt(agent, prompt, projectId, options.files ?? []) },
         ...toModelHistory(history),
         { role: 'user', content: prompt },
       ];
 
       const tools = toolDefinitionsFor(toolIds);
       const steps: string[] = [];
+      const files = options.files ?? [];
       let text = '';
       let usedModel = modelRef.current;
 
       for (let iteration = 0; iteration < MAX_TOOL_STEPS; iteration += 1) {
         const lastIteration = iteration === MAX_TOOL_STEPS - 1;
-
-        const completion = await chatCompletion({
+        const request = {
           apiKey: key,
           model: modelRef.current,
           messages,
           tools: lastIteration ? [] : tools,
           temperature: agent.temperature,
-        });
+        };
+
+        let completion: CompletionResult;
+        let streamedAny = false;
+
+        if (options.onToken) {
+          try {
+            completion = await chatCompletionStream({
+              ...request,
+              onToken: (delta) => {
+                streamedAny = true;
+                options.onToken?.(delta);
+              },
+            });
+          } catch (error) {
+            // A stream that failed before its first token is retried once without
+            // streaming, so a device without a readable body still answers.
+            if (streamedAny) throw error;
+            completion = await chatCompletion(request);
+          }
+        } else {
+          completion = await chatCompletion(request);
+        }
 
         usedModel = completion.model || usedModel;
 
@@ -553,6 +754,10 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
           text = completion.text.trim();
           break;
         }
+
+        // Text printed before a tool round is not the answer. Clear it so the
+        // live bubble shows only the reply that follows the tool results.
+        options.onReset?.();
 
         messages.push({
           role: 'assistant',
@@ -567,7 +772,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
         for (const call of completion.toolCalls) {
           let output: string;
           try {
-            output = await executeTool(agent, call, steps);
+            output = await executeTool(agent, call, steps, files);
           } catch (error) {
             const message = describeModelError(error);
             steps.push(`${call.name} failed: ${truncate(message, 120)}`);
@@ -1317,7 +1522,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
   }, [withBusy]);
 
   const sendNovaMessage = useCallback(
-    (text: string): Promise<RuntimeResult> =>
+    (text: string, files: MessageFile[] = []): Promise<RuntimeResult> =>
       withBusy('nova', async () => {
         const state = novaRef.current;
         const trimmed = text.trim();
@@ -1325,7 +1530,13 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
 
         const history = state.messages;
         state.appendMessages([
-          { id: createId('msg'), role: 'user', text: trimmed, createdAt: Date.now() },
+          {
+            id: createId('msg'),
+            role: 'user',
+            text: trimmed,
+            createdAt: Date.now(),
+            ...(files.length > 0 ? { files } : {}),
+          },
         ]);
 
         if (!apiKeyRef.current) {
@@ -1339,8 +1550,15 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
 
         const agent = getAgent('nova');
 
+        setStreaming({ key: 'nova', text: '' });
+
         try {
-          const run = await engine.executeAgent(agent, trimmed, history, agent.tools);
+          const run = await engine.executeAgent(agent, trimmed, history, agent.tools, undefined, {
+            files,
+            onToken: (delta) =>
+              setStreaming((previous) => ({ key: 'nova', text: `${previous?.text ?? ''}${delta}` })),
+            onReset: () => setStreaming({ key: 'nova', text: '' }),
+          });
           state.appendMessages([
             { id: createId('msg'), role: 'nova', text: run.text, createdAt: Date.now() },
           ]);
@@ -1358,6 +1576,8 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
           state.recordActivity('system', 'Model call failed', message);
           setLastError(message);
           return { ok: false, error: message };
+        } finally {
+          setStreaming(null);
         }
       }),
     [engine, withBusy],
@@ -1389,8 +1609,17 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
           return { ok: false, error: message };
         }
 
+        setStreaming({ key: `agent:${agentId}`, text: '' });
+
         try {
-          const run = await engine.executeAgent(agent, trimmed, history, agent.tools);
+          const run = await engine.executeAgent(agent, trimmed, history, agent.tools, undefined, {
+            onToken: (delta) =>
+              setStreaming((previous) => ({
+                key: `agent:${agentId}`,
+                text: `${previous?.text ?? ''}${delta}`,
+              })),
+            onReset: () => setStreaming({ key: `agent:${agentId}`, text: '' }),
+          });
           state.appendThreadMessages(agentId, [
             {
               id: createId('msg'),
@@ -1414,6 +1643,8 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
           state.recordActivity('system', 'Model call failed', `${agent.name}: ${message}`);
           setLastError(message);
           return { ok: false, error: message };
+        } finally {
+          setStreaming(null);
         }
       }),
     [engine, withBusy],
@@ -1601,6 +1832,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
       model: nova.settings.model,
       hasKey: Boolean(apiKey),
       keyLoaded,
+      streaming,
       setModel,
       saveKey,
       removeKey,
@@ -1620,6 +1852,7 @@ export function AgentRuntimeProvider({ children }: { children: React.ReactNode }
       nova.settings.model,
       apiKey,
       keyLoaded,
+      streaming,
       setModel,
       saveKey,
       removeKey,

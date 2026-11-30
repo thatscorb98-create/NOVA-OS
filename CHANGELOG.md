@@ -2,6 +2,105 @@
 
 All notable changes to NOVA OS. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow semantic versioning. Every Android build carries the `versionCode` from `app.json`.
 
+## [0.12.0] — 2026-11-30
+
+Twenty-fourth Android release (`versionCode` 24).
+
+### Added
+
+- **Start here card** on the Company screen: it reads the stored settings and names the single next
+  step (price a service → start the engine → let the loop find leads → read the first reply), shows
+  which steps are already done, and puts Pipeline, Outreach, Quotes, Finance, Studio and Delivery one
+  tap away. A step is only marked done when the stored state says so.
+- The owner's autonomy roadmap is now in the repository as
+  `docs/Local-Reach-Workshop-Autonomy-Roadmap.md`, with its phase table mirrored in `AGENTS.md`, so it
+  survives compaction and is read at the start of every session.
+
+### Changed
+
+- Company no longer repeats six navigation buttons in three rows inside the discovery panel; the
+  Start here card is the single place to move between screens.
+- “Arm the pipeline · 10 a day” is now “Quick start · 10 a day”, and both engine panels say that quick
+  start and Start engine are the same engine with different caps.
+- Home's shortcut row now leads with **Company** (previously Mail), next to Mail and Limits.
+
+## [0.11.0] — 2026-11-29
+
+Twenty-third Android release (`versionCode` 23).
+
+### Added
+
+- **Reply inbox polling** (`closer.check_inbox`): reads the AgentMail inbox and records replies through
+  the same `record_email_event` function the webhook uses, so intent, suppression and deal-stage moves
+  stay identical. It only matches on a provider `in_reply_to`, never on the sender, skips its own
+  outbound copies, skips replies already recorded (webhook or poll), and never sends. The scheduler
+  queues it every ten minutes while the company is not paused.
+- **Weekly email cap**: `business_settings.weekly_email_cap` (rolling seven days, default 100) enforced
+  in the send gate next to the daily cap, so `relay.send_email` and `relay.auto_send` both respect it.
+- **`email_send_allowance`**: one server function returning both caps, both counts, remainders, whether
+  sending is allowed and the reason. The send gate and the app read the same answer.
+- **Providers → Outbound limits and inbox**: today's and the week's send usage, one-tap daily/weekly
+  cap changes, the last inbox check and a "Check inbox now" action.
+- Five unit tests for the inbox rules (16 in total with scoring and verification).
+
+## [0.7.1] — 2026-11-29
+
+Seventeenth Android release (`versionCode` 17).
+
+### Fixed
+
+- **The autopilot workflow exists on GitHub now.** `.github/workflows/nova-autopilot.yml` was only
+  in the local checkout, so Providers → "Open autopilot workflow" opened a blank 404 page and the
+  five-minute schedule never called the scheduler at all. The file is published, so the button opens
+  the workflow and the cron tick can run.
+- **A paused company no longer looks like a stopping cycle.** `autonomy_mode` starts as `paused`, and
+  a paused company records every cycle as `paused` and does no work, so "Run cycle now" seemed to
+  pause itself. Providers → Autopilot now reports the company mode, offers "Resume autopilot
+  (Intelligence)", and a run while paused lifts the pause to Intelligence first and says so in the
+  result.
+
+## [0.7.0] — 2026-11-29
+
+Sixteenth Android release (`versionCode` 16).
+
+### Added
+
+- **Streaming replies.** The chat now reads the model's server-sent events, so the answer appears
+  while it is written instead of after the whole request. A stream that fails before its first
+  token is retried once without streaming, so a device without a readable body still answers.
+- **Live web search.** New `web_search` tool on NOVA and every specialist. It calls a
+  user-authenticated Supabase function (`search`) that holds the provider key, so
+  `TAVILY_API_KEY`/`BRAVE_SEARCH_API_KEY` never reach the phone. Results come back as titles, URLs
+  and snippets, and the agent is told to cite them and to say when search failed.
+- **File access.** The paperclip in the chat picks up to three text files from the device, keeps the
+  text on the owner's own message, and exposes `list_files` / `read_file` so the agent reads exactly
+  the file it needs instead of every prompt carrying it. Files are never uploaded.
+
+## [0.6.9] — 2026-11-29
+
+Fifteenth Android release (`versionCode` 15).
+
+### Added
+
+- **Generate the scheduler secret on the phone.** Providers → Autopilot now makes a
+  `WORKER_SECRET` in the app (32 random bytes from `expo-crypto`, shown as 64 hex characters) with
+  a copy button, plus the three destinations it has to reach: the GitHub repository secret, the
+  Supabase function secret via the deploy workflow, and the AgentMail webhook's `x-worker-secret`
+  header. The value is shown once and never stored on the device, so a phone-only owner no longer
+  needs `openssl` or a terminal.
+
+## [0.6.8] — 2026-11-29
+
+Fourteenth Android release (`versionCode` 14).
+
+### Fixed
+
+- **Cloud setup rejected a valid Publishable key.** The connection test called `GET /rest/v1/`,
+  which Supabase accepts only for secret keys, so a correct `sb_publishable_…` key answered 401
+  and the values could not be saved. The test now calls `GET /auth/v1/health`, which accepts
+  publishable and legacy anon keys and touches no table, and it shows the gateway's own message
+  when a key really is refused.
+
 ## [0.6.7] — 2026-11-28
 
 Thirteenth Android release (`versionCode` 13).

@@ -80,6 +80,14 @@ export default function AgentsScreen() {
         </View>
       </FadeInView>
 
+      <FadeInView delay={20} style={{ marginTop: spacing.sm }}>
+        <NeonButton
+          label="Agent activity · every action"
+          icon="pulse-outline"
+          onPress={() => router.push('/activity')}
+        />
+      </FadeInView>
+
       <FadeInView delay={40} style={{ marginTop: spacing.md }}>
         <Panel accent={workerAlive ? colors.success : colors.amber} style={{ gap: 4 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>

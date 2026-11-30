@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 
@@ -12,6 +12,7 @@ import { FadeInView } from '@/components/ui/FadeInView';
 import { NeonButton } from '@/components/ui/NeonButton';
 import { AgentCard } from '@/components/nova/AgentCard';
 import { NovaOrb } from '@/components/nova/NovaOrb';
+import { ProjectCard } from '@/components/nova/ProjectCard';
 import { AGENTS, getAgent } from '@/data/agents';
 import { agentCloudWork, jobAgent, jobLabel } from '@/lib/agent-work';
 import { formatRelative } from '@/lib/time';
@@ -19,7 +20,7 @@ import { useAgentRuntime } from '@/store/agent-runtime';
 import { useCloud } from '@/store/cloud-store';
 import { useNova } from '@/store/nova-store';
 import { colors, spacing } from '@/theme';
-import type { ActivityEvent, IconName } from '@/types/nova';
+import type { ActivityEvent, IconName, Project } from '@/types/nova';
 
 const ACTIVITY_ICONS: Record<ActivityEvent['kind'], IconName> = {
   mission: 'pulse-outline',
@@ -47,7 +48,7 @@ function jobTone(status: string): string {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { activity, memories } = useNova();
+  const { activity, memories, projects, deleteProject } = useNova();
   const runtime = useAgentRuntime();
   const cloud = useCloud();
 
@@ -57,6 +58,31 @@ export default function HomeScreen() {
   const mode = cloud.health?.settings?.autonomy_mode?.toUpperCase() ?? 'OFFLINE';
   const runningJobs = cloud.jobs.filter((job) => job.status === 'running').length;
   const queuedJobs = cloud.health?.queue.queued ?? 0;
+
+  // Profit Engine widget: the same counts the Company dashboard reads.
+  const metrics = cloud.metrics;
+  const engineRunning = Boolean(
+    cloud.health?.settings?.discovery_enabled &&
+      cloud.health?.settings?.auto_send_outreach &&
+      cloud.health?.settings?.autonomy_mode !== 'paused',
+  );
+  const revenueWeek = metrics ? `$${Math.round(metrics.revenue_cents_week / 100)}` : '—';
+
+  // The job row only knows the job succeeded; the decision is what says whether
+  // the cycle actually did anything. Show it here, where the owner looks first.
+  const lastCycle = cloud.companyCycles[0] ?? null;
+  const cycleCounts = (lastCycle?.detail?.counts ?? null) as Record<string, unknown> | null;
+  const cycleReason =
+    lastCycle && typeof lastCycle.detail?.reason === 'string'
+      ? lastCycle.detail.reason
+      : Array.isArray(lastCycle?.detail?.holds) && lastCycle.detail.holds.length > 0
+        ? String((lastCycle.detail.holds as unknown[])[0])
+        : null;
+  const cycleCount = (key: string): string | null =>
+    cycleCounts && typeof cycleCounts[key] === 'number' ? String(cycleCounts[key]) : null;
+  const leadsToday = cycleCount('leadsToday');
+  const leadCap = cycleCount('dailyLeadCap');
+  const discoveryToday = cycleCount('discoveryToday');
 
   const workFor = (agentId: string) =>
     agentCloudWork(cloud.jobs, agentId as (typeof AGENTS)[number]['id']);
@@ -73,6 +99,17 @@ export default function HomeScreen() {
     : workerAlive
       ? 'The company loop is live. Agents pull work from the queue automatically.'
       : 'The cloud is connected. Wake the worker and the queue takes over.';
+
+  const handleDeleteProject = (project: Project) => {
+    Alert.alert(
+      'Delete project?',
+      `"${project.name}" will be removed. Its saved memory stays, but it will no longer be linked.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => deleteProject(project) },
+      ],
+    );
+  };
 
   const runCycle = () => {
     if (!cloudOn) {
@@ -198,6 +235,40 @@ export default function HomeScreen() {
         </View>
       </FadeInView>
 
+      <FadeInView delay={95} style={{ marginTop: spacing.md }}>
+        <Panel onPress={() => router.push('/company')} style={{ paddingVertical: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <StatusDot color={engineRunning ? colors.success : colors.amber} size={5} />
+            <AppText variant="micro" style={{ letterSpacing: 0.6 }}>
+              {engineRunning ? 'PROFIT ENGINE · RUNNING' : 'PROFIT ENGINE · STOPPED'}
+            </AppText>
+            <AppText variant="micro" style={{ flex: 1, textAlign: 'right' }}>
+              {metrics
+                ? `REPLY ${metrics.reply_rate === null ? '—' : `${Math.round(metrics.reply_rate * 100)}%`} · CLOSE ${metrics.close_rate === null ? '—' : `${Math.round(metrics.close_rate * 100)}%`}`
+                : 'NO NUMBERS YET'}
+            </AppText>
+            <Ionicons name="chevron-forward" size={13} color={colors.textDim} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.sm }}>
+            {[
+              { label: 'LEADS TODAY', value: metrics ? String(metrics.leads_today) : '—' },
+              { label: 'EMAILS · 7D', value: metrics ? String(metrics.emails_sent_week) : '—' },
+              { label: 'CLOSED · 7D', value: metrics ? String(metrics.deals_won_week) : '—' },
+              { label: 'REVENUE · 7D', value: revenueWeek },
+            ].map((item) => (
+              <View key={item.label} style={{ flex: 1, gap: 2 }}>
+                <AppText variant="bodyStrong" style={{ fontSize: 15 }}>
+                  {item.value}
+                </AppText>
+                <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                  {item.label}
+                </AppText>
+              </View>
+            ))}
+          </View>
+        </Panel>
+      </FadeInView>
+
       <FadeInView delay={110} style={{ marginTop: spacing.md }}>
         <Panel onPress={() => router.push('/providers')} style={{ paddingVertical: spacing.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
@@ -218,6 +289,13 @@ export default function HomeScreen() {
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 1 }}>
             <NeonButton
+              label="Company"
+              icon="briefcase-outline"
+              onPress={() => router.push('/company')}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <NeonButton
               label="Mail"
               icon="mail-outline"
               variant="ghost"
@@ -226,7 +304,7 @@ export default function HomeScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <NeonButton
-              label="Providers"
+              label="Limits"
               icon="key-outline"
               variant="ghost"
               onPress={() => router.push('/providers')}
@@ -234,6 +312,80 @@ export default function HomeScreen() {
           </View>
         </View>
       </FadeInView>
+
+      <FadeInView delay={150} style={{ marginTop: spacing.lg }}>
+        <SectionHeader
+          label={`Projects · ${projects.length}`}
+          actionLabel="New project"
+          onAction={() => router.push('/project-new')}
+        />
+        {projects.length === 0 ? (
+          <Panel>
+            <EmptyState
+              compact
+              icon="layers-outline"
+              title="No projects yet"
+              body="A project keeps related memory and business context together while the company loop works."
+              actionLabel="Create project"
+              onAction={() => router.push('/project-new')}
+            />
+          </Panel>
+        ) : (
+          <View style={{ gap: spacing.sm }}>
+            {projects.slice(0, 4).map((project) => (
+              <ProjectCard
+                key={project.id}
+                project={project}
+                memoryCount={memories.filter((memory) => memory.projectId === project.id).length}
+                onOpenMemory={() => router.push(`/memory?projectId=${project.id}`)}
+                onDelete={() => handleDeleteProject(project)}
+              />
+            ))}
+          </View>
+        )}
+      </FadeInView>
+
+      {cloudOn && lastCycle ? (
+        <FadeInView delay={160} style={{ marginTop: spacing.lg }}>
+          <Panel
+            accent={
+              lastCycle.status === 'action'
+                ? colors.success
+                : lastCycle.status === 'paused'
+                  ? colors.amber
+                  : colors.violet
+            }
+            onPress={() => router.push('/cloud')}
+            style={{ gap: spacing.sm }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <StatusDot
+                color={lastCycle.status === 'action' ? colors.success : colors.amber}
+                size={5}
+              />
+              <AppText variant="micro" style={{ flex: 1, letterSpacing: 0.8 }}>
+                LAST CYCLE · {lastCycle.status.toUpperCase()} · {lastCycle.decision.toUpperCase()}
+              </AppText>
+              <AppText variant="micro">
+                {formatRelative(Date.parse(lastCycle.created_at)).toUpperCase()}
+              </AppText>
+            </View>
+            <AppText variant="caption" style={{ lineHeight: 19 }}>
+              {cycleReason ??
+                (lastCycle.status === 'action'
+                  ? 'The cycle queued one unit of work; the worker runs it next.'
+                  : 'The cycle recorded why it could not act. Open Cloud for the full decision trail.')}
+            </AppText>
+            {leadsToday !== null || leadCap !== null ? (
+              <AppText variant="micro" style={{ letterSpacing: 0.4 }}>
+                {`LEADS TODAY ${leadsToday ?? '?'} OF CAP ${leadCap ?? '?'} · DISCOVERY RUNS TODAY ${
+                  discoveryToday ?? '?'
+                } (ONE PER DAY)`}
+              </AppText>
+            ) : null}
+          </Panel>
+        </FadeInView>
+      ) : null}
 
       <FadeInView delay={180} style={{ marginTop: spacing.xxl }}>
         <SectionHeader
@@ -272,9 +424,10 @@ export default function HomeScreen() {
               const owner = jobAgent(job.kind);
               const agent = owner ? getAgent(owner) : null;
               return (
-                <View
+                <Pressable
                   key={job.id}
-                  style={{
+                  onPress={() => router.push('/activity')}
+                  style={({ pressed }) => ({
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: spacing.md,
@@ -282,7 +435,8 @@ export default function HomeScreen() {
                     paddingVertical: spacing.md,
                     borderTopWidth: index === 0 ? 0 : 1,
                     borderTopColor: colors.hairline,
-                  }}
+                    opacity: pressed ? 0.7 : 1,
+                  })}
                 >
                   <StatusDot color={jobTone(job.status)} size={5} />
                   <View style={{ flex: 1 }}>
@@ -297,8 +451,10 @@ export default function HomeScreen() {
                   </View>
                   {job.status === 'running' ? (
                     <StatusPill label="Working" color={colors.cyan} />
-                  ) : null}
-                </View>
+                  ) : (
+                    <Ionicons name="chevron-forward" size={13} color={colors.textDim} />
+                  )}
+                </Pressable>
               );
             })
           )}
@@ -336,7 +492,11 @@ export default function HomeScreen() {
       </FadeInView>
 
       <FadeInView delay={260} style={{ marginTop: spacing.xxl }}>
-        <SectionHeader label="Operations feed" />
+        <SectionHeader
+          label="Operations feed"
+          actionLabel="Activity"
+          onAction={() => router.push('/activity')}
+        />
         <Panel padded={false}>
           {cloudOn ? (
             cloud.events.length === 0 ? (
