@@ -1269,6 +1269,169 @@ async function main() {
     audit5.status === 'queued' && abandoned.status === 'failed',
   );
 
+  /* ------------------------------------------------ Phase 6: send ramp */
+  // The ramp is derived from history, so these checks are the specification:
+  // 5/day, 10/day after 3 clean days, 20/day after 6, and a breaker trip
+  // pulling it straight back to 5. Test sends never move it.
+  const ownerC = '33333333-3333-4333-8333-333333333333';
+  await client.query('insert into auth.users (id, email) values ($1, $2)', [
+    ownerC,
+    'owner-c@example.com',
+  ]);
+  await client.query(
+    `update public.business_settings
+        set daily_email_cap = 20, weekly_email_cap = 100, email_ramp_enabled = false
+      where owner_id = $1`,
+    [ownerC],
+  );
+
+  const rampOff = call(await asOwner(ownerC, 'select public.email_send_allowance($1)', [ownerC]));
+  check(
+    'With the ramp off the daily cap is exactly the owner setting',
+    rampOff.dailyCap === 20 && rampOff.ramp === null,
+  );
+
+  await client.query('update public.business_settings set email_ramp_enabled = true where owner_id = $1', [
+    ownerC,
+  ]);
+
+  const rampCold = call(await asOwner(ownerC, 'select public.email_send_allowance($1)', [ownerC]));
+  check(
+    'A ramp with no history starts at 5 a day',
+    rampCold.dailyCap === 5 && rampCold.ramp.step === 5 && rampCold.ramp.cleanDays === 0,
+  );
+  check(
+    'A new ramp reports what auto-send still needs',
+    rampCold.ramp.autoSendReady === false && Array.isArray(rampCold.ramp.missing) && rampCold.ramp.missing.length > 0,
+  );
+
+  /** One real (or test) send per recipient, stamped N days ago. */
+  async function sendOn(daysAgo, count = 1, isTest = false) {
+    await client.query(
+      `insert into public.outreach_messages
+         (owner_id, to_email, subject, body, status, provider_message_id, approved_at, sent_at,
+          variant, citations, is_test)
+       select $1, 'lead-' || g || '-' || $3 || '@example.test', 'Hello', 'Body', 'sent',
+              'msg-' || g || '-' || $3,
+              now() - ($3 || ' days')::interval,
+              now() - ($3 || ' days')::interval,
+              'template', null, $4
+         from generate_series(1, $2) as g`,
+      [ownerC, count, String(daysAgo), isTest],
+    );
+  }
+
+  for (const daysAgo of [3, 2, 1]) await sendOn(daysAgo);
+  const threeClean = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check(
+    'Three clean days move the ramp to 10 a day',
+    threeClean.step === 10 && threeClean.cleanDays === 3 && threeClean.effectiveDailyCap === 10,
+  );
+
+  for (const daysAgo of [6, 5, 4]) await sendOn(daysAgo);
+  const sixClean = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check('Six clean days move the ramp to 20 a day', sixClean.step === 20 && sixClean.cleanDays === 6);
+
+  const rampMessage = one(
+    await client.query(`select id from public.outreach_messages where owner_id = $1 order by sent_at desc limit 1`, [
+      ownerC,
+    ]),
+  );
+
+  // A complaint today regresses the step immediately, before the day is judged.
+  const complaint = one(
+    await client.query(
+      `insert into public.email_events (owner_id, message_id, kind, created_at)
+       values ($1, $2, 'complained', now()) returning id`,
+      [ownerC, rampMessage.id],
+    ),
+  );
+  const tripped = call(await asOwner(ownerC, 'select public.email_send_allowance($1)', [ownerC]));
+  check(
+    'A complaint trips the breaker and pulls the ramp back to 5 a day',
+    tripped.breaker.tripped === true && tripped.ramp.step === 5 && tripped.dailyCap === 5,
+  );
+  check('A tripped breaker blocks every send', tripped.allowed === false);
+  await client.query('delete from public.email_events where id = $1', [complaint.id]);
+
+  // A bounce on yesterday makes yesterday unclean, so the streak restarts.
+  const bounce = one(
+    await client.query(
+      `insert into public.email_events (owner_id, message_id, kind, created_at)
+       values ($1, $2, 'bounced', now() - interval '1 day') returning id`,
+      [ownerC, rampMessage.id],
+    ),
+  );
+  const afterBounce = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check(
+    'A 2%+ bounce day resets the clean streak',
+    afterBounce.cleanDays === 0 && afterBounce.step === 5,
+  );
+  await client.query('delete from public.email_events where id = $1', [bounce.id]);
+
+  // Test sends are invisible to the ramp.
+  const beforeTest = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  for (const daysAgo of [1, 2]) await sendOn(daysAgo, 5, true);
+  const afterTest = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check(
+    'Test sends never count as approved sends',
+    afterTest.approvedSends === beforeTest.approvedSends && afterTest.cleanDays === beforeTest.cleanDays,
+  );
+
+  // The arm guard: 50 approved sends are required, not a toggle permission.
+  await expectError(
+    'Auto-send cannot be armed before 50 approved sends',
+    () => client.query('update public.business_settings set auto_send_outreach = true where owner_id = $1', [ownerC]),
+    'controlled-sending gate',
+  );
+
+  for (const daysAgo of [1, 2, 3, 4, 5, 6]) await sendOn(daysAgo, 8);
+  const ready = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check(
+    'Fifty approved sends and six clean days make auto-send ready',
+    ready.approvedSends >= 50 && ready.autoSendReady === true && ready.overrides === 0,
+  );
+
+  await client.query('update public.business_settings set auto_send_outreach = true where owner_id = $1', [ownerC]);
+  const armed = one(
+    await client.query('select auto_send_outreach from public.business_settings where owner_id = $1', [ownerC]),
+  );
+  check('Auto-send can be armed once the gate is met', armed.auto_send_outreach === true);
+  await client.query('update public.business_settings set auto_send_outreach = false where owner_id = $1', [ownerC]);
+
+  // A model-arm draft approved without citations is an override, and the guard
+  // goes back up. This is a data check, not a constant.
+  const override = one(
+    await client.query(
+      `insert into public.outreach_messages
+         (owner_id, to_email, subject, body, status, provider_message_id, approved_at, sent_at,
+          variant, citations, is_test)
+       values ($1, 'override@example.test', 'Hello', 'Body', 'sent', 'msg-override', now(), now(),
+               'llm', null, false)
+       returning id`,
+      [ownerC],
+    ),
+  );
+  const withOverride = call(await asOwner(ownerC, 'select public.email_ramp_state($1)', [ownerC]));
+  check(
+    'An uncited model draft counts as an override and blocks arming',
+    withOverride.overrides === 1 && withOverride.autoSendReady === false,
+  );
+  await expectError(
+    'Auto-send is refused while a citation override exists',
+    () => client.query('update public.business_settings set auto_send_outreach = true where owner_id = $1', [ownerC]),
+    'citation override',
+  );
+  await client.query('delete from public.outreach_messages where id = $1', [override.id]);
+
+  // The ramp only lowers a cap, never raises it.
+  await client.query('update public.business_settings set daily_email_cap = 4 where owner_id = $1', [ownerC]);
+  const lowCap = call(await asOwner(ownerC, 'select public.email_send_allowance($1)', [ownerC]));
+  check(
+    'A ramp at 20 a day never raises a cap of 4',
+    lowCap.dailyCap === 4 && lowCap.dailyCapSetting === 4 && lowCap.ramp.step === 20,
+  );
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const failure of failures) console.log(` - ${failure}`);

@@ -5,7 +5,7 @@ exercise the real worker and audit handler:
 
 | Suite | File | What it proves |
 | --- | --- | --- |
-| Postgres suite | `postgres_suite.mjs` | 132 assertions across migrations, RLS, queue, payments, production, delivery, retention, autonomy and the Phase 9 audit. |
+| Postgres suite | `postgres_suite.mjs` | 147 assertions across migrations, RLS, queue, payments, production, delivery, retention, autonomy, the Phase 9 audit and the Phase 6 send ramp and arm guard. |
 | Paused-audit E2E | `audit_paused_e2e.ts` | The real `start_audit_run` → `runQueue` → `audit.run` path with the company paused: 11 harness checks and the 10 audit-check outcomes. |
 
 ## Run
