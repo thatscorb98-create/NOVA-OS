@@ -134,9 +134,6 @@ jobs:
       # Proves the phase 1 and phase 2 migrations really landed on the deployed
       # database: migration versions, the rehearsal RPCs, scoreboard(), the new
       # tables and the new columns. Fails the job instead of trusting db push.
-      #
-      # psql goes through the IPv4 pooler URL that `supabase link` writes, because
-      # db.<ref>.supabase.co is IPv6-only and hosted runners have no IPv6 route.
       - name: Verify phase 1 and phase 2 schema
         if: steps.config.outputs.configured == 'true'
         env:
@@ -144,14 +141,9 @@ jobs:
           PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
           set -euo pipefail
-          conn=$(cat supabase/.temp/pooler-url 2>/dev/null || true)
-          if [ -z "$conn" ]; then
-            echo "::error::supabase link did not write supabase/.temp/pooler-url; cannot reach the database over IPv4."
-            exit 1
-          fi
-          # The CLI writes a password placeholder; PGPASSWORD carries the real one.
+          conn=$(cat supabase/.temp/pooler-url)
           conn=$(printf '%s' "$conn" | sed -E 's#://([^:/@]+):[^@]*@#://\1@#')
-          echo "Connecting to $(printf '%s' "$conn" | sed -E 's#^[a-z]+://##; s#/.*$##')"
+          echo "psql host: $(printf '%s' "$conn" | sed -E 's#^[a-z]+://##; s#/.*$##')"
           q() { psql -v ON_ERROR_STOP=1 -At "$conn" "$@"; }
 
           echo "Migration versions:"
@@ -170,7 +162,8 @@ jobs:
           q -c "select table_name || '.' || column_name from information_schema.columns where (table_name = 'audit_runs' and column_name in ('kind','stage','next_action')) or (table_name = 'orders' and column_name = 'owner_minutes') or (table_name = 'discovery_runs' and column_name = 'provider_calls') order by 1;" | tee /tmp/columns.txt
           [ "$(wc -l < /tmp/columns.txt | tr -d ' ')" = "5" ] || { echo "::error::Expected the phase 1 and phase 2 columns to exist."; exit 1; }
 
-          echo "scoreboard() returns: $(q -c "select jsonb_typeof(scoreboard());")"
+          echo "scoreboard() shape:"
+          q -c "select jsonb_typeof(scoreboard());"
 
       # The worker and scheduler authenticate callers with this header value, so
       # it must exist before the functions go live. A new value is generated only
