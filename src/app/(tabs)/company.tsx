@@ -204,10 +204,11 @@ export default function CompanyScreen() {
   // Profit Engine: what the owner asked for, and what actually happened.
   const metrics = cloud.metrics;
   const criteria = settings?.lead_criteria ?? CRITERIA.map((item) => item.key);
+  // The engine runs discovery and writes drafts; auto-send is a separate switch
+  // the database refuses to arm until the controlled-sending gate is met, so it
+  // must not be part of "the engine is on".
   const engineOn =
-    discoveryEnabled &&
-    (settings?.auto_send_outreach ?? false) &&
-    (settings?.autonomy_mode ?? 'paused') !== 'paused';
+    discoveryEnabled && (settings?.autonomy_mode ?? 'paused') !== 'paused';
   const engineQuery = queryDraft ?? (settings?.discovery_query ?? '');
   const costPerDeal =
     metrics && metrics.deals_won_week > 0
@@ -312,13 +313,14 @@ export default function CompanyScreen() {
   };
 
   // Start leaves the cap alone unless it is unusable; stop closes both switches
-  // and pauses the mode, so nothing is sent while the engine is off.
+  // and pauses the mode, so nothing is sent while the engine is off. Auto-send
+  // is deliberately not armed here: the database refuses an early arming, and a
+  // refused setting would take discovery and email down with it.
   const startEngine = async () => {
     await cloud.updateSettings({
       discovery_enabled: true,
       email_enabled: true,
       production_enabled: true,
-      auto_send_outreach: true,
       ...(cap < 1 ? { daily_lead_cap: 100 } : {}),
     });
     await cloud.setMode('full');
