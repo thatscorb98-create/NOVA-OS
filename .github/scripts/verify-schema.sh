@@ -46,7 +46,7 @@ q -c "select coalesce(column_default, '') from information_schema.columns where 
 [ "$(tr -d ' ' < /tmp/ramp_enabled.txt)" = "false" ] || { echo "::error::email_ramp_enabled should default to false, got '$(cat /tmp/ramp_enabled.txt)'."; exit 1; }
 
 echo "Auto-send guard:"
-q -c "select tgname || ' (' || case tgenabled when 'O' then 'enabled' else tgenabled end || ')' from pg_trigger where tgrelid = 'public.business_settings'::regclass and not tgisinternal and tgname = 'business_settings_guard_auto_send';" | tee /tmp/guard.txt
+q -c "select tgname || ' (' || (case tgenabled when 'O' then 'enabled'::text else tgenabled::text end) || ')' from pg_trigger where tgrelid = 'public.business_settings'::regclass and not tgisinternal and tgname = 'business_settings_guard_auto_send';" | tee /tmp/guard.txt
 grep -q 'business_settings_guard_auto_send (enabled)' /tmp/guard.txt || { echo "::error::The business_settings_guard_auto_send trigger is missing or disabled."; exit 1; }
 q -c "select proname from pg_proc where proname = 'guard_auto_send_outreach';" | tee /tmp/guard_fn.txt
 grep -qx 'guard_auto_send_outreach' /tmp/guard_fn.txt || { echo "::error::guard_auto_send_outreach() is missing."; exit 1; }
