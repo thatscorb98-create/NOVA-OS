@@ -53,6 +53,8 @@ if [ -n "$owner" ]; then
   missing=$(q -c "select coalesce(string_agg(v.k, ', '), '') from (values ('approvedSends'),('step'),('cleanDays'),('autoSendReady'),('missing')) v(k) where not (public.email_ramp_evidence('$owner') ? v.k);")
   [ -z "$missing" ] || { echo "::error::email_ramp_evidence() is missing keys: $missing"; exit 1; }
 
+  echo "auto_send_outreach before the guard test: $(q -c "select auto_send_outreach from public.business_settings where owner_id = '$owner';")"
+
   # The guard is only real if it refuses an arming. This runs in a transaction
   # that is always rolled back. It disarms the owner's row first (always
   # allowed), so a row that arrived already armed is tested as well: arming is
