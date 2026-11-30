@@ -55,10 +55,10 @@ if [ -n "$owner" ]; then
 
   echo "auto_send_outreach before the guard test: $(q -c "select auto_send_outreach from public.business_settings where owner_id = '$owner';")"
 
-  # The guard is only real if it refuses an arming. This runs in a transaction
-  # that is always rolled back. It disarms the owner's row first (always
-  # allowed), so a row that arrived already armed is tested as well: arming is
-  # exactly the step the guard must refuse.
+  # The guard is only real if it refuses an arming. Each attempt runs in a
+  # transaction that is always rolled back. It disarms the owner's row first
+  # (always allowed), so a row that arrived already armed is tested as well:
+  # arming is exactly the step the guard must refuse.
   echo "Guard refuses to arm auto-send for owner $owner (rolled back):"
   guard_out=$(psql -At -v ON_ERROR_STOP=0 "$conn" 2>&1 <<SQL || true
 begin;
@@ -78,6 +78,33 @@ SQL
   printf '%s' "$arm_out" | grep -q 'Auto-send stays off until' \
     || { echo "::error::The auto-send guard did not refuse the arming with its expected message."; exit 1; }
   echo "Guard refused the arming, and the transaction was rolled back."
+
+  # The opt-in ramp switch must not be a bypass. This arms the same owner with
+  # email_ramp_enabled = true set in the same transaction, so the ramp is on at
+  # the moment of the attempt; the guard has to refuse exactly as it does with
+  # the switch off. Rolled back like the attempt above.
+  echo "Guard refuses to arm with email_ramp_enabled on for owner $owner (rolled back):"
+  ramp_out=$(psql -At -v ON_ERROR_STOP=0 "$conn" 2>&1 <<SQL || true
+begin;
+update public.business_settings set auto_send_outreach = false, email_ramp_enabled = true where owner_id = '$owner';
+select 'RAMP_ON_ARM_ATTEMPT';
+select 'email_ramp_enabled=' || email_ramp_enabled::text || ' auto_send_outreach=' || auto_send_outreach::text from public.business_settings where owner_id = '$owner';
+update public.business_settings set auto_send_outreach = true where owner_id = '$owner';
+rollback;
+SQL
+)
+  printf '%s\n' "$ramp_out"
+  # Only the ramp-on attempt counts; the setup update above prints its own UPDATE 1.
+  ramp_arm=$(printf '%s\n' "$ramp_out" | sed -n '/^RAMP_ON_ARM_ATTEMPT$/,$p')
+  if printf '%s' "$ramp_arm" | grep -q '^UPDATE 1$'; then
+    echo "::error::The auto-send guard allowed arming with email_ramp_enabled on."
+    exit 1
+  fi
+  printf '%s' "$ramp_arm" | grep -q 'email_ramp_enabled=true auto_send_outreach=false' \
+    || { echo "::error::The ramp-on arm attempt did not start with the ramp enabled and the row disarmed."; exit 1; }
+  printf '%s' "$ramp_arm" | grep -q 'Auto-send stays off until' \
+    || { echo "::error::The auto-send guard did not refuse the ramp-on arming with its expected message."; exit 1; }
+  echo "Guard refused the ramp-on arming too, so the switch is not a bypass, and the transaction was rolled back."
 else
   echo "::warning::No business_settings row yet, so the ramp functions and the guard were not exercised with an owner."
 fi
