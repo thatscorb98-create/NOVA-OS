@@ -1,0 +1,57 @@
+name: Verify phase 3b + 4 schema
+
+# Temporary evidence run: proves the AI panel functions and the phase 4 objects
+# exist on the deployed database, with the grants they are supposed to have.
+# Dispatch from main; it reads no repository files, only the database.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Inspect the deployed schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Apply psql client
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Inspect
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          PSQL=(psql "host=aws-1-us-west-2.pooler.supabase.com port=5432 user=postgres.${PROJECT_REF} dbname=postgres sslmode=require" -v ON_ERROR_STOP=1 -At)
+
+          echo "== migrations from 20261130170000 on =="
+          "${PSQL[@]}" -c "select version from supabase_migrations.schema_migrations where version >= '20261130170000' order by version;"
+
+          echo "== panel + gateway functions =="
+          "${PSQL[@]}" -c "select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('set_ai_gateway','ai_gateway_state','ai_reserve','ai_settle','ai_fail') order by 1;"
+
+          echo "== anon cannot call set_ai_gateway =="
+          "${PSQL[@]}" -c "select has_function_privilege('anon','public.set_ai_gateway(boolean,integer)','execute'), has_function_privilege('authenticated','public.set_ai_gateway(boolean,integer)','execute');"
+
+          echo "== lead_facts columns =="
+          "${PSQL[@]}" -c "select column_name || ':' || data_type from information_schema.columns where table_schema = 'public' and table_name = 'lead_facts' order by ordinal_position;"
+
+          echo "== lead_facts rls + policy =="
+          "${PSQL[@]}" -c "select c.relrowsecurity, coalesce(p.polname,'none') from pg_class c left join pg_policy p on p.polrelid = c.oid where c.relname = 'lead_facts';"
+
+          echo "== leads analysis columns =="
+          "${PSQL[@]}" -c "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'leads' and column_name like 'analysis%' order by 1;"
+
+          echo "== gateway state defaults =="
+          "${PSQL[@]}" -c "select column_default from information_schema.columns where table_schema = 'public' and table_name = 'business_settings' and column_name = 'ai_enabled';"
+          "${PSQL[@]}" -c "select count(*) as owners_on from public.business_settings where ai_enabled;"
+          "${PSQL[@]}" -c "select count(*) as facts, count(*) filter (where verified) as verified from public.lead_facts;"
+          "${PSQL[@]}" -c "select count(*) as analyses from public.leads where analysis is not null;"
+          "${PSQL[@]}" -c "select purpose, status, validator, cents from public.ai_ledger order by created_at desc limit 5;"
