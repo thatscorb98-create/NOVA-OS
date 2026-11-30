@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           read -r -a list <<< "$FUNCTIONS"
           echo "Deploying ${#list[@]} function(s): ${list[*]}"
-          supabase functions deploy "${list[@]}" --project-ref "$PROJECT_REF"
+          supabase functions deploy --yes "${list[@]}" --project-ref "$PROJECT_REF"
 
       - name: Smoke test the health endpoint
         if: steps.config.outputs.configured == 'true'
