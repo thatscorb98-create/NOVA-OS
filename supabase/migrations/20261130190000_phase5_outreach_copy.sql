@@ -78,7 +78,9 @@ begin
       and m.variant is not null
     group by m.variant
   ),
-  both as (
+  -- Both arms always appear, even before anything has been sent, so the panel
+  -- never has to invent a zero row. (`both` is a SQL keyword, hence the name.)
+  arm_list as (
     select arm.variant, arms.sent, arms.delivered, arms.replied, arms.positive
     from (values ('template'), ('llm')) as arm(variant)
     left join arms on arms.variant = arm.variant
@@ -88,19 +90,19 @@ begin
     'arms', coalesce(
       jsonb_agg(
         jsonb_build_object(
-          'variant', both.variant,
-          'sent', coalesce(both.sent, 0),
-          'delivered', coalesce(both.delivered, 0),
-          'replied', coalesce(both.replied, 0),
-          'positive', coalesce(both.positive, 0)
+          'variant', arm_list.variant,
+          'sent', coalesce(arm_list.sent, 0),
+          'delivered', coalesce(arm_list.delivered, 0),
+          'replied', coalesce(arm_list.replied, 0),
+          'positive', coalesce(arm_list.positive, 0)
         )
-        order by both.variant
+        order by arm_list.variant
       ),
       '[]'::jsonb
     )
   )
   into v_arms
-  from both;
+  from arm_list;
 
   return v_arms;
 end;
