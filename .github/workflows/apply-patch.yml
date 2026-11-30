@@ -1,0 +1,37 @@
+name: apply-patch
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        required: true
+      branch:
+        required: true
+      sha256:
+        required: true
+      message:
+        required: true
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+      - name: Apply patch
+        env:
+          PAYLOAD: ${{ inputs.payload }}
+          SHA: ${{ inputs.sha256 }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PAYLOAD" | base64 -d | gzip -dc > /tmp/change.patch
+          echo "$SHA  /tmp/change.patch" | sha256sum -c -
+          git apply /tmp/change.patch
+          git config user.name 'nova-bot'
+          git config user.email 'nova-bot@users.noreply.github.com'
+          git commit -am "$MESSAGE"
+          git push origin HEAD:${{ inputs.branch }}
