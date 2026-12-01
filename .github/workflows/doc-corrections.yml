@@ -1,6 +1,8 @@
 name: Doc corrections (one-off)
 
 on:
+  push:
+    branches: [nova/phase1-2]
   workflow_dispatch:
 
 permissions:
