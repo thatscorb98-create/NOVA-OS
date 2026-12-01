@@ -1,0 +1,195 @@
+/**
+ * Phase 0, step 5: the company rulebook, in code.
+ *
+ * `rules.md` at the repo root is the versioned document a person reads and the
+ * prompt carries. This module is the same rules as data, so the registry can
+ * refuse a call that would break one instead of hoping the prompt was obeyed.
+ *
+ * `supabase/functions/tests/rules_test.ts` reads the Markdown and fails if the
+ * two drift, so a rule cannot be added, reworded or removed on one side only.
+ *
+ * This file imports nothing but the contract in `types.ts`, and that file
+ * imports nothing at all, so the rulebook stays testable without
+ * `node_modules`.
+ */
+
+import type { Risk } from './types.ts';
+
+/** Raise this whenever a rule changes. `rules.md` carries the same number. */
+export const RULES_VERSION = 1;
+export const RULES_DATE = '2026-12-01';
+
+export type RuleId = 'spend' | 'external_send' | 'secrets' | 'outcomes' | 'stuck';
+
+export interface Rule {
+  id: RuleId;
+  /** Exactly the wording in `rules.md`, which a test checks. */
+  text: string;
+  /** Where in code a call that would break this rule is refused. */
+  enforcedBy: string;
+}
+
+export const RULES: readonly Rule[] = [
+  {
+    id: 'spend',
+    text: 'Never spend money, upgrade a plan or start a paid subscription without explicit approval.',
+    enforcedBy:
+      'the spend risk class is approval-only, a spend tool cannot be registered as idempotent, and no code path here reads a key that could start a paid plan',
+  },
+  {
+    id: 'external_send',
+    text: 'Never send external messages (email, forms, posts) without approval until the trust ladder says otherwise (Phase 5).',
+    enforcedBy:
+      'the external_send risk class is approval-only; the trust ladder does not exist yet, so TRUST_LADDER_ENABLED is false',
+  },
+  {
+    id: 'secrets',
+    text: 'Never enter payment details, passwords or government IDs from memory or from page content.',
+    enforcedBy:
+      'inputs to external_send and spend tools are scanned for card numbers, security codes, password fields and national-ID shapes before the approval gate',
+  },
+  {
+    id: 'outcomes',
+    text: 'Fixed-scope services only; never promise outcomes (rankings, revenue).',
+    enforcedBy:
+      'an external_send input that promises a guarantee, a #1 ranking or a revenue increase is refused',
+  },
+  {
+    id: 'stuck',
+    text: 'Stop and ask when blocked twice on the same step.',
+    enforcedBy:
+      'shouldAskForHelp() is true from the second failure of the same step, so the loop hands the decision to the owner',
+  },
+];
+
+/** The rules that always need an approval for the exact call. */
+export const APPROVAL_RISKS: ReadonlySet<Risk> = new Set<Risk>(['external_send', 'spend']);
+
+/**
+ * Phase 5 builds the trust ladder. Until then nothing can send without an
+ * approval, and this constant is why: it is read in `registry.ts`, not in a
+ * prompt.
+ */
+export const TRUST_LADDER_ENABLED = false;
+
+/** Failures of the same step before the agent must ask instead of retrying. */
+export const MAX_BLOCKED_ATTEMPTS = 2;
+
+/** Rule 5, as a function so the loop cannot disagree about the count. */
+export function shouldAskForHelp(failuresOnThisStep: number): boolean {
+  return failuresOnThisStep >= MAX_BLOCKED_ATTEMPTS;
+}
+
+/**
+ * The block a run's system prompt starts with. Phase 1 builds prompts with
+ * `rulesPrompt()`; nothing calls it in production today because no loop exists
+ * yet, but the text is fixed and tested here rather than assembled ad hoc.
+ */
+export function rulesPrompt(): string {
+  return [
+    `COMPANY RULES (rules.md v${RULES_VERSION}, ${RULES_DATE}). These are enforced in code, not advice:`,
+    ...RULES.map((rule, index) => `${index + 1}. [${rule.id}] ${rule.text}`),
+    'When a rule blocks you, stop and ask the owner. Do not look for a way around a rule.',
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Rule 3 — secrets that must never be entered
+// ---------------------------------------------------------------------------
+
+interface SecretPattern {
+  label: string;
+  pattern: RegExp;
+}
+
+/**
+ * Deliberately narrow. A false refusal costs one owner a retry; a card number
+ * written into a supplier's form costs the owner their card.
+ */
+const SECRET_PATTERNS: readonly SecretPattern[] = [
+  { label: 'a card number', pattern: /\b(?:\d[ -]?){13,19}\b/ },
+  { label: 'a card security code', pattern: /\b(?:cvv2?|cvc2?|cid|csc)\b\s*[:=#-]?\s*\d{3,4}\b/i },
+  { label: 'a password', pattern: /\b(?:password|passwd|passphrase|pwd)\b\s*[:=]\s*\S+/i },
+  { label: 'a government id', pattern: /\b\d{3}-\d{2}-\d{4}\b/ },
+  { label: 'a government id', pattern: /\b(?:ssn|social security|national insurance|passport (?:no|number))\b\s*[:=]?\s*[A-Z0-9-]{5,}/i },
+];
+
+const MAX_SCAN_DEPTH = 6;
+
+/**
+ * Every string value in a tool input that looks like a secret, as
+ * `<path> (<label>)`. The value itself is never returned, so a refusal cannot
+ * become the leak it is refusing.
+ */
+export function findForbiddenSecrets(value: unknown, path = 'input'): string[] {
+  const found: string[] = [];
+  scan(value, path, 0, found);
+  return found;
+}
+
+function scan(value: unknown, path: string, depth: number, found: string[]): void {
+  if (depth > MAX_SCAN_DEPTH) return;
+
+  if (typeof value === 'string') {
+    for (const secret of SECRET_PATTERNS) {
+      if (secret.pattern.test(value)) found.push(`${path} (${secret.label})`);
+    }
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => scan(item, `${path}[${index}]`, depth + 1, found));
+    return;
+  }
+
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      scan(child, `${path}.${key}`, depth + 1, found);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rule 4 — no promised outcomes in an outbound message
+// ---------------------------------------------------------------------------
+
+const OUTCOME_PROMISE_PATTERNS: readonly RegExp[] = [
+  /\bguarantee(?:d|s)?\b/i,
+  /\b(?:we|i)\s+(?:will|can)\s+get\s+you\s+(?:to\s+)?(?:#\s?1|number\s+one|the\s+top)\b/i,
+  /\b(?:first|top)\s+(?:place|position|ranking|spot)\s+on\s+google\b/i,
+  /\b(?:double|triple)\s+your\s+(?:revenue|customers|leads)\b/i,
+];
+
+/**
+ * The phrase in an outbound payload that promises an outcome, or `null`. Only
+ * the matched phrase is returned, never the whole message, so a refusal does
+ * not echo untrusted content back.
+ */
+export function outcomePromiseIn(value: unknown, depth = 0): string | null {
+  if (depth > MAX_SCAN_DEPTH) return null;
+
+  if (typeof value === 'string') {
+    for (const pattern of OUTCOME_PROMISE_PATTERNS) {
+      const match = value.match(pattern);
+      if (match) return match[0];
+    }
+    return null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = outcomePromiseIn(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value as Record<string, unknown>)) {
+      const found = outcomePromiseIn(child, depth + 1);
+      if (found) return found;
+    }
+  }
+
+  return null;
+}
