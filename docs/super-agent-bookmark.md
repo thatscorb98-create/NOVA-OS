@@ -1,8 +1,8 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 0 of 6 — Foundation. Status: not started. Next action: phase 0
-step 1 — freeze and tag the current multi-agent release, then write the tool
-inventory.**
+**Cursor: Phase 0 of 6 — Foundation. Status: in progress — step 1 of 5 complete.
+Next action: phase 0 step 2 — one tool interface, wrapped around
+[`tool-inventory.md`](tool-inventory.md).**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -26,7 +26,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | not started | — |
+| 0 | Foundation | in progress — step 1 of 5 complete | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md) |
 | 1 | The Single Agent Loop | not started | — |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -42,3 +42,6 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
 - 2026-12-01 — roadmap adopted; bookmark created; Phase 0 not started.
 - 2026-12-01 — super-agent roadmap made the plan of record in `AGENTS.md`; the two
   older roadmaps marked as history; position: phase 0 step 1.
+- 2026-12-01 — phase 0 step 1 done: tagged `v0.16.0-multiagent` at `acf8ae1` (the
+  0.16.0/28 APK build commit, rollback point) and wrote `docs/tool-inventory.md`
+  (25 cloud handlers, 7 device tools, 9 entry points). Next: step 2, the tool interface.
