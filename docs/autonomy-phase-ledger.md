@@ -4,10 +4,12 @@ This page exists so the phase plan and its status survive a compacted session, a
 fresh checkout, or a lost chat. `AGENTS.md` is the live table; this is the
 backup. If the two disagree, `AGENTS.md` wins and this page is updated to match.
 
-Plan of record: [`Local-Reach-Workshop-Autonomy-Roadmap.md`](Local-Reach-Workshop-Autonomy-Roadmap.md)
-(safety, measurement, model work) plus
-[`NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md`](NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md)
-(features). Read both before starting, resuming or reporting a phase.
+Plan of record: [`NOVA_OS_Super_Agent_Roadmap.md`](NOVA_OS_Super_Agent_Roadmap.md) —
+seven phases, worked strictly in order. The two earlier roadmaps
+([`Local-Reach-Workshop-Autonomy-Roadmap.md`](Local-Reach-Workshop-Autonomy-Roadmap.md)
+and [`NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md`](NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md))
+are kept as history and evidence. The live position is
+[`super-agent-bookmark.md`](super-agent-bookmark.md).
 
 ## Standing rules (unchanged by any phase)
 

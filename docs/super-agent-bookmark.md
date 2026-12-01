@@ -1,6 +1,8 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 0 of 6 — Foundation. Status: not started.**
+**Cursor: Phase 0 of 6 — Foundation. Status: not started. Next action: phase 0
+step 1 — freeze and tag the current multi-agent release, then write the tool
+inventory.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -38,3 +40,5 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
 ## Log
 
 - 2026-12-01 — roadmap adopted; bookmark created; Phase 0 not started.
+- 2026-12-01 — super-agent roadmap made the plan of record in `AGENTS.md`; the two
+  older roadmaps marked as history; position: phase 0 step 1.
