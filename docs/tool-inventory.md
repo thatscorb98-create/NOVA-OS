@@ -1,6 +1,10 @@
 # Tool inventory — Phase 0, step 1
 
-**Status: written 2026-12-01. Nothing below is wrapped in the Phase 0 registry yet.**
+**Status: written 2026-12-01 for step 1; step 2 now wraps six of these capabilities
+behind one interface in `supabase/functions/_shared/tools/`** (web_search, fetch_page,
+save_note, create_job, draft_email, send_email). The rest are still only reachable as
+job kinds and are not yet wired into the loop.
+
 This page records the capabilities that already exist so Phase 0 step 2 has something
 real to wrap. It adds no tool and changes no behaviour.
 
@@ -72,8 +76,9 @@ registry should wrap capabilities, not expose raw endpoints to the model.
   submit — that is Phase 2.
 - **No run, step, tool_call or approval tables**, so nothing records a run the way
   Phase 0 step 3 requires. The existing `agent_jobs` and job log are the closest thing.
-- **No registry.** Every handler takes a `JobContext`; there is no single `Tool` shape
-  with a schema, risk class and structured result.
+- **The registry exists (step 2) but is not wired into any edge function yet.** Six
+  tools are registered behind it; the loop that calls it is Phase 1, and recording
+  each call into `tool_calls` needs the step 3 migration.
 - **Retry safety is partial.** Nine handlers set an idempotency key; sixteen do not,
   and several of those send email or touch money state.
 - **Six personas, one queue.** The handler names (atlas, sterling, echo, closer, relay,
@@ -84,6 +89,7 @@ registry should wrap capabilities, not expose raw endpoints to the model.
 
 - `supabase/functions/_shared/jobs.ts` — the 25 handlers and their names.
 - `supabase/functions/_shared/handlers/*.ts` — the implementations.
+- `supabase/functions/_shared/tools/` — the step 2 interface, registry and six tools.
 - `src/lib/model/tools.ts` — the 7 device tools.
 - `supabase/functions/{search,quote,delivery,payments,webhook,stripe-webhook,worker,scheduler,health}` — the entry points.
 - Tag `v0.16.0-multiagent` → `acf8ae1`; published APK 0.16.0 (28), run `46543702025`.
