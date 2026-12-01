@@ -1,0 +1,75 @@
+name: Doc corrections (one-off)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          token: ${{ github.token }}
+
+      - name: Apply the corrections and commit
+        run: |
+          python3 - <<'PY'
+          import io
+
+          def edit(path, pairs):
+              s = io.open(path, encoding='utf-8').read()
+              for old, new in pairs:
+                  n = s.count(old)
+                  if n != 1:
+                      raise SystemExit('%s: expected 1 match, found %d: %s' % (path, n, old[:60]))
+                  s = s.replace(old, new)
+              io.open(path, 'w', encoding='utf-8', newline='').write(s)
+
+          edit('README.md', [
+              ("| Version / code | `0.14.0` / `26` (`versionCode` in `app.json`) |",
+               "| Version / code | `0.16.0` / `28` (`versionCode` in `app.json`) |"),
+              ("A Supabase project has been created, but its schema and functions have not been deployed, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered.",
+               "A Supabase project is connected and deployed: its migrations are applied and nine edge functions answered `/health` with `ok: true`. Nothing has been emailed, charged or delivered, and no draft or analysis has used a model because `NIM_API_KEY` is the owner's to add."),
+              ("- Inbox sync. Replies are only recorded when the email provider POSTs to the webhook; the app does not poll a mailbox.",
+               "- Inbox sync beyond the scheduled poll: replies arrive by webhook and `closer.check_inbox` polls every ten minutes, but only a reply whose `in_reply_to` matches a stored `provider_message_id` is attached; an unmatched message is counted and left alone."),
+          ])
+
+          edit('AGENTS.md', [
+              ("not run yet; the rehearsal screen's APK has not been built.",
+               "not run yet; the rehearsal screen ships in 0.14.0 (26)."),
+              ("**Started; dry-run audit built and verified locally. In-app Supabase setup added. Controlled live run still blocked: the project's schema/functions are not deployed and search, email and Stripe keys are missing.**",
+               "**Started; dry-run audit built and verified locally. In-app Supabase setup added. Controlled live run still blocked: search, email and Stripe keys are missing.**"),
+          ])
+
+          edit('docs/phase-1-rehearsal-harness.md', [
+              ("- The APK for the rehearsal screen has not been built yet; the code ships in the next build.",
+               "- The rehearsal screen ships in the 0.14.0 (26) APK; no rehearsal run has been\nexecuted against it yet."),
+          ])
+
+          edit('docs/phase-6-controlled-sending.md', [
+              ("- **No APK.** The two screens changed (`Outreach`, `Providers`) were typechecked,\n  not built or looked at on a device; `app.json` `versionCode` is unchanged.",
+               "- **Not looked at on a device.** The two screens changed (`Outreach`, `Providers`)\n  are in the 0.16.0 (28) build (run `46459787744`), but were typechecked rather\n  than used on a device, and phase 6 did not bump `app.json` `versionCode`."),
+          ])
+
+          edit('docs/phase-9-audit.md', [
+              ("**Status: dry-run audit built and locally verified. A Supabase project now\nexists and the app has an in-app, no-command setup path, but its schema and\nfunctions are not deployed yet and search, email and Stripe keys are still\nmissing. Phase 9 is not complete and nothing has been sent, charged or\ndeployed.**",
+               "**Status: dry-run audit built and locally verified. A Supabase project now\nexists, its migrations are applied and nine edge functions are deployed (deploy\nruns `46474992193` and `46480339718`), and the app has an in-app, no-command\nsetup path; search, email and Stripe keys are still missing, so no live run has\nhappened. Phase 9 is not complete and nothing has been sent or charged.**"),
+          ])
+
+          print('all replacements applied')
+          PY
+
+          git hash-object README.md AGENTS.md docs/phase-1-rehearsal-harness.md docs/phase-6-controlled-sending.md docs/phase-9-audit.md
+
+          git config user.name nova-bot
+          git config user.email nova-bot@users.noreply.github.com
+          rm .github/workflows/doc-corrections.yml
+          git add -A
+          git commit -m "docs: correct version and deployment claims"
+          git push origin HEAD:nova/phase1-2
+          git --no-pager show --stat --oneline HEAD
