@@ -5,21 +5,29 @@
  *
  *   * steps per run (25 by default),
  *   * tokens per run (input + output),
- *   * cents per UTC day, checked against `public.daily_spend` before every
- *     model call.
+ *   * cents per UTC day.
  *
- * When a cap is hit the run is stopped — status `stopped`, a `stop_reason` and
- * a finish time — and the call is refused. There is no path here that continues
- * quietly past a cap: `guardModelCall` either returns an allowance or it writes
- * the stop and returns a refusal.
+ * The daily cap is enforced where every model call already passes: inside
+ * `ai_reserve`, under the owner's row lock, which refuses with reason
+ * `daily_cap` and writes a `refused` ledger row. `supabase/migrations/
+ * 20261201120000_phase0_daily_cap_in_ai_reserve.sql` is that side, and
+ * `daily_cap_cents()` there must equal `DEFAULT_COST_LIMITS.maxCentsPerDay`
+ * here.
  *
- * The daily total is enforced in Postgres (`daily_spend_reserve`) under a row
- * lock, so two workers cannot both spend the same remaining allowance. The
- * check in this file is the cheap one; the database is the authority.
+ * This module is the other half: the cheap check the loop makes before it even
+ * builds a prompt, and the place a capped run is stopped with a reason. It
+ * reads today's total (`daily_spend_state`); it never writes it, so a guard
+ * that runs twice cannot charge twice. If the day moves between this check and
+ * `ai_reserve`, `ai_reserve` refuses and `structuredCall` returns
+ * `reason: 'daily_cap'` — the loop must stop the run on that refusal too.
+ *
+ * When a cap is hit here the run is stopped — status `stopped`, a
+ * `stop_reason` and a finish time — and the call is refused. There is no path
+ * here that continues quietly past a cap.
  *
  * Spending actions remain a tool risk class that always needs an approval
- * (see `registry.ts`). This module never reads a provider key and cannot start a
- * paid plan.
+ * (see `registry.ts`). This module never reads a provider key and cannot start
+ * a paid plan.
  *
  * Phase 1's loop calls `guardModelCall` immediately before `structuredCall`;
  * no loop exists yet, so nothing calls it in production today.
@@ -40,7 +48,8 @@ export interface CostLimits {
 
 /**
  * The roadmap's starting caps: 25 steps, 200k tokens, one dollar a day. They are
- * constants so a runaway run cannot raise them at runtime.
+ * constants so a runaway run cannot raise them at runtime. The daily figure is
+ * duplicated in SQL by `daily_cap_cents()`; both are asserted at 100.
  */
 export const DEFAULT_COST_LIMITS: CostLimits = {
   maxStepsPerRun: 25,
@@ -123,6 +132,10 @@ export function checkRunCaps(run: RunUsage, limits: CostLimits = DEFAULT_COST_LI
 /**
  * The daily cap, checked before a call. Spending exactly up to the cap is
  * allowed; crossing it is not.
+ *
+ * This is the same arithmetic `ai_reserve` performs under its lock. It exists
+ * here so a run is stopped with its reason before a prompt is built, not after
+ * a ledger refusal.
  */
 export function checkDailyCap(
   daily: DailyUsage | null,
@@ -147,33 +160,15 @@ export function checkDailyCap(
 // The store port
 // ---------------------------------------------------------------------------
 
-export type DailyReserve =
-  | { ok: true; day: string; cents: number }
-  | { ok: false; reason: 'daily_cap'; day: string; cents: number; limitCents: number };
-
-export interface DailyReserveInput {
-  ownerId: string;
-  cents: number;
-  tokensIn: number;
-  tokensOut: number;
-  maxCents: number;
-}
-
-export interface DailyReconcileInput {
-  ownerId: string;
-  reservedCents: number;
-  actualCents: number;
-  tokensIn: number;
-  tokensOut: number;
-}
-
 /**
  * Everything the guard needs from the outside world. Tests use a fake; the
  * worker uses `supabaseCostStore`.
+ *
+ * Read-only on purpose: the day is written by `ai_reserve` and `ai_settle`
+ * only, so there is exactly one place that can charge it.
  */
 export interface CostStore {
-  reserveDaily(input: DailyReserveInput): Promise<DailyReserve>;
-  reconcileDaily(input: DailyReconcileInput): Promise<void>;
+  readDaily(ownerId: string): Promise<DailyUsage | null>;
   stopRun(input: { runId: string; ownerId: string; reason: string }): Promise<void>;
 }
 
@@ -187,14 +182,11 @@ export interface GuardInput {
   limits?: CostLimits;
   /** What this call is expected to cost, from `estimateCents` in `llm.ts`. */
   estimateCents: number;
-  /** Tokens to hold against today's total. Defaults to none; reconcile later. */
-  tokensIn?: number;
-  tokensOut?: number;
   at?: Date;
 }
 
 export type GuardOutcome =
-  | { allowed: true; day: string; reservedCents: number; stopReason: null }
+  | { allowed: true; day: string; spentCents: number; stopReason: null }
   | { allowed: false; status: 'stopped'; reason: StopReason; detail: string; stopReason: string };
 
 /** The stored reason prefixes the class, so the run log is filterable. */
@@ -215,50 +207,29 @@ async function stop(input: GuardInput, check: Extract<CapCheck, { ok: false }>):
 }
 
 /**
- * The one call site that decides whether a model call may happen.
+ * The check the loop makes before it spends.
  *
- * Order: run caps → daily cap → an atomic reservation. If the database refuses
- * the reservation (a parallel worker spent the allowance first), the run is
- * stopped with the same `daily_cap` reason. A refusal always writes the stop;
- * the caller must not continue the loop on `allowed: false`.
+ * Order: run caps → today's total. A refusal always writes the stop; the
+ * caller must not continue the loop on `allowed: false`.
+ *
+ * `allowed: true` is permission to try, not proof the day will accept the
+ * call: `ai_reserve` re-checks under its lock and stays the authority.
  */
 export async function guardModelCall(input: GuardInput): Promise<GuardOutcome> {
   const limits = input.limits ?? DEFAULT_COST_LIMITS;
+  const at = input.at ?? new Date();
 
   const runCheck = checkRunCaps(input.run, limits);
   if (!runCheck.ok) return stop(input, runCheck);
 
-  const reservation = await input.store.reserveDaily({
-    ownerId: input.run.ownerId,
-    cents: Math.max(0, Math.trunc(input.estimateCents)),
-    tokensIn: Math.max(0, Math.trunc(input.tokensIn ?? 0)),
-    tokensOut: Math.max(0, Math.trunc(input.tokensOut ?? 0)),
-    maxCents: limits.maxCentsPerDay,
-  });
-
-  if (!reservation.ok) {
-    return stop(
-      input,
-      stopped(
-        'daily_cap',
-        `The daily cap of ${reservation.limitCents} cents was reached under the worker's lock (${reservation.cents} spent); the run stopped before the model call.`,
-      ),
-    );
-  }
-
-  // The database enforced the cap under its lock. This only catches a store
-  // that ignored `maxCents`.
-  if (reservation.cents > limits.maxCentsPerDay) {
-    return stop(
-      input,
-      stopped('daily_cap', `The daily total (${reservation.cents} cents) is past the cap of ${limits.maxCentsPerDay}; the run stopped.`),
-    );
-  }
+  const daily = await input.store.readDaily(input.run.ownerId);
+  const dailyCheck = checkDailyCap(daily, input.estimateCents, limits, at);
+  if (!dailyCheck.ok) return stop(input, dailyCheck);
 
   return {
     allowed: true,
-    day: reservation.day,
-    reservedCents: reservation.cents,
+    day: utcDay(at),
+    spentCents: dailyCentsFor(daily, at),
     stopReason: null,
   };
 }
@@ -268,11 +239,8 @@ export async function guardModelCall(input: GuardInput): Promise<GuardOutcome> {
 // ---------------------------------------------------------------------------
 
 interface RpcRow {
-  ok?: boolean;
-  reason?: string;
   day?: string;
   cents?: number;
-  limitCents?: number;
 }
 
 /**
@@ -296,41 +264,20 @@ export interface CostAdminLike {
 }
 
 /**
- * The Postgres side. `daily_spend_reserve` is service-role only and locks the
- * day's row, so the cap holds even with parallel workers.
+ * The Postgres side. `daily_spend_state` is read-only for the guard; the
+ * writes live in `ai_reserve` and `ai_settle`.
  */
 export function supabaseCostStore(admin: CostAdminLike): CostStore {
   return {
-    async reserveDaily(input) {
-      const { data, error } = await admin.rpc('daily_spend_reserve', {
-        p_owner_id: input.ownerId,
-        p_cents: input.cents,
-        p_tokens_in: input.tokensIn,
-        p_tokens_out: input.tokensOut,
-        p_max_cents: input.maxCents,
-      });
+    async readDaily(ownerId) {
+      const { data, error } = await admin.rpc('daily_spend_state', { p_owner_id: ownerId });
 
-      if (error) throw new Error(`Could not reserve daily spend: ${error.message}`);
+      if (error) throw new Error(`Could not read today's spend: ${error.message}`);
 
       const row = (data ?? {}) as RpcRow;
-      const day = typeof row.day === 'string' ? row.day : utcDay(new Date());
-      const cents = Number(row.cents ?? 0);
+      if (typeof row.day !== 'string') return null;
 
-      if (row.ok === true) return { ok: true, day, cents };
-
-      return { ok: false, reason: 'daily_cap', day, cents, limitCents: Number(row.limitCents ?? input.maxCents) };
-    },
-
-    async reconcileDaily(input) {
-      const { error } = await admin.rpc('daily_spend_reconcile', {
-        p_owner_id: input.ownerId,
-        p_reserved_cents: input.reservedCents,
-        p_actual_cents: input.actualCents,
-        p_tokens_in: input.tokensIn,
-        p_tokens_out: input.tokensOut,
-      });
-
-      if (error) throw new Error(`Could not reconcile daily spend: ${error.message}`);
+      return { day: row.day, cents: Math.max(0, Math.trunc(Number(row.cents ?? 0))) };
     },
 
     async stopRun(input) {

@@ -320,6 +320,7 @@ export function validateSchema(
 export type LlmRefusalReason =
   | 'kill_switch'
   | 'budget_exhausted'
+  | 'daily_cap'
   | 'duplicate'
   | 'no_key';
 
@@ -391,6 +392,8 @@ export function supabaseLedger(admin: SupabaseClient): LedgerPort {
         ledgerId?: string;
         cents?: number;
         remainingCents?: number;
+        dayCents?: number;
+        limitCents?: number;
       };
 
       if (row.ok === true && typeof row.ledgerId === 'string') {
@@ -412,6 +415,8 @@ export function supabaseLedger(admin: SupabaseClient): LedgerPort {
             ? 'The AI kill switch is off, so no model was called.'
             : reason === 'budget_exhausted'
               ? 'The AI budget is exhausted, so no model was called.'
+              : reason === 'daily_cap'
+                ? `The daily cap is reached (${Number(row.dayCents ?? 0)} of ${Number(row.limitCents ?? 0)} cents spent), so no model was called.`
               : reason === 'duplicate'
                 ? 'This model call already ran; the stored result is reused instead of spending again.'
                 : 'The ledger did not grant a reservation.',

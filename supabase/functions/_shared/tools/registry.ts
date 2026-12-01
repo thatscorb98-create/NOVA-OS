@@ -1,3 +1,4 @@
+import { APPROVAL_RISKS, findForbiddenSecrets, outcomePromiseIn } from './rules.ts';
 import type {
   ModelToolDefinition,
   Risk,
@@ -11,11 +12,13 @@ import { validateInput } from './validate.ts';
  * Phase 0, step 2: the registry.
  *
  * One place to register a capability, and one place that runs it. The registry
- * owns the four guarantees the roadmap asks for:
+ * owns the guarantees the roadmap asks for:
  *
  *   1. the input is validated against the tool's schema before it runs;
- *   2. a spend or external_send call cannot run without an approval for that
- *      exact tool — the repo's standing rule is enforced here, not in a prompt;
+ *   2. the company rules in `rules.md` are enforced here, not in a prompt — a
+ *      spend or external_send call cannot run without an approval for that
+ *      exact tool, and a call that would carry a password, a card number or a
+ *      promised outcome is refused before the approval is even offered;
  *   3. a failure becomes a structured `{ ok: false, error }`, never a throw
  *      into the agent loop;
  *   4. output is capped, so one tool cannot flood the model's context.
@@ -27,8 +30,8 @@ import { validateInput } from './validate.ts';
 const NAME_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 const DEFAULT_MAX_OUTPUT_CHARS = 8000;
 
-/** Risks that always need a human approval for the exact call. */
-const APPROVAL_RISKS: ReadonlySet<Risk> = new Set<Risk>(['external_send', 'spend']);
+/** Risks whose inputs are scanned for secrets: the ones that leave the company. */
+const SECRET_SCANNED_RISKS: ReadonlySet<Risk> = new Set<Risk>(['external_send', 'spend']);
 
 export interface ToolRegistry {
   register(tool: Tool): void;
@@ -108,6 +111,20 @@ export function createToolRegistry(initial: Tool[] = []): ToolRegistry {
         return { ok: false, output: null, error: `invalid input: ${issues.join('; ')}` };
       }
 
+      // rules.md v1, rule 3: a secret never leaves the company through a tool,
+      // approved or not. Refused before the approval gate so the owner is never
+      // asked to approve a card number.
+      if (SECRET_SCANNED_RISKS.has(tool.risk)) {
+        const secrets = findForbiddenSecrets(input);
+        if (secrets.length > 0) {
+          return {
+            ok: false,
+            output: null,
+            error: `rules.md refuses this call: it carries ${secrets.join(', ')}. Payment details, passwords and government ids are never entered by the agent.`,
+          };
+        }
+      }
+
       if (APPROVAL_RISKS.has(tool.risk)) {
         const approved = ctx.approval?.tool === name && typeof ctx.approval.id === 'string' && ctx.approval.id.length > 0;
         if (!approved) {
@@ -115,6 +132,19 @@ export function createToolRegistry(initial: Tool[] = []): ToolRegistry {
             ok: false,
             output: null,
             error: `approval required: "${name}" is a ${tool.risk} tool and has no approved call.`,
+          };
+        }
+      }
+
+      // rules.md v1, rule 4: fixed scope only. An approved send still may not
+      // promise a ranking or a revenue figure.
+      if (tool.risk === 'external_send') {
+        const promise = outcomePromiseIn(input);
+        if (promise) {
+          return {
+            ok: false,
+            output: null,
+            error: `rules.md refuses this send: it promises an outcome ("${promise}"). Fixed-scope services only.`,
           };
         }
       }

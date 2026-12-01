@@ -6,7 +6,7 @@ import {
   guardModelCall,
   type CostLimits,
   type CostStore,
-  type DailyReserve,
+  type DailyUsage,
   type RunUsage,
   utcDay,
 } from '../_shared/tools/cost_guard.ts';
@@ -17,8 +17,14 @@ import {
  *   deno test --allow-env supabase/functions/tests/cost_guard_test.ts
  *
  * Offline: the guard is pure plus a fake store. No database, no provider, no
- * model call. The database side of the same cap is asserted against a real
- * Postgres in `supabase/tests/local/postgres_suite.mjs`.
+ * model call.
+ *
+ * The daily cap is enforced in SQL inside `ai_reserve`
+ * (`20261201120000_phase0_daily_cap_in_ai_reserve.sql`), which is what makes it
+ * apply to every model call. The SQL side of the same cap is asserted against a
+ * real Postgres in `supabase/tests/local/postgres_suite.mjs`; this file asserts
+ * the guard's arithmetic and that the guard is read-only, so it cannot charge a
+ * day that `ai_reserve` has already charged.
  */
 
 function assert(condition: boolean, message: string): void {
@@ -43,38 +49,22 @@ function run(overrides: Partial<RunUsage> = {}): RunUsage {
 interface FakeStore {
   store: CostStore;
   cents: () => number;
-  reserves: { cents: number; tokensIn: number; tokensOut: number; maxCents: number }[];
-  reconciles: { reservedCents: number; actualCents: number }[];
+  /** Stands in for `ai_reserve` charging the estimate to the day. */
+  charge: (cents: number) => void;
+  reads: string[];
   stops: { runId: string; ownerId: string; reason: string }[];
 }
 
-/** A store that enforces the cap the way the Postgres function does. */
-function fakeStore(options: { ignoreCap?: boolean; capCents?: number } = {}): FakeStore {
-  let cents = 0;
-  const reserves: FakeStore['reserves'] = [];
-  const reconciles: FakeStore['reconciles'] = [];
+function fakeStore(options: { cents?: number; day?: string } = {}): FakeStore {
+  let cents = options.cents ?? 0;
+  const day = options.day ?? DAY;
+  const reads: string[] = [];
   const stops: FakeStore['stops'] = [];
 
   const store: CostStore = {
-    async reserveDaily(input): Promise<DailyReserve> {
-      reserves.push({
-        cents: input.cents,
-        tokensIn: input.tokensIn,
-        tokensOut: input.tokensOut,
-        maxCents: input.maxCents,
-      });
-
-      if (!options.ignoreCap && cents + input.cents > (options.capCents ?? input.maxCents)) {
-        return { ok: false, reason: 'daily_cap', day: DAY, cents, limitCents: options.capCents ?? input.maxCents };
-      }
-
-      cents += input.cents;
-      return { ok: true, day: DAY, cents };
-    },
-
-    async reconcileDaily(input) {
-      reconciles.push({ reservedCents: input.reservedCents, actualCents: input.actualCents });
-      cents = Math.max(0, cents - input.reservedCents + input.actualCents);
+    async readDaily(ownerId: string): Promise<DailyUsage> {
+      reads.push(ownerId);
+      return { day, cents };
     },
 
     async stopRun(input) {
@@ -82,7 +72,15 @@ function fakeStore(options: { ignoreCap?: boolean; capCents?: number } = {}): Fa
     },
   };
 
-  return { store, cents: () => cents, reserves, reconciles, stops };
+  return {
+    store,
+    cents: () => cents,
+    charge: (amount: number) => {
+      cents += amount;
+    },
+    reads,
+    stops,
+  };
 }
 
 // --- the caps themselves ----------------------------------------------------
@@ -136,42 +134,64 @@ Deno.test('the daily cap refuses a call that would cross it', () => {
 
 // --- the guard --------------------------------------------------------------
 
-Deno.test('a call inside every cap is allowed and reserves its estimate', async () => {
+Deno.test('the guard only reads the day; it cannot charge it', () => {
   const fake = fakeStore();
-  const outcome = await guardModelCall({ store: fake.store, run: run(), estimateCents: 4 });
-
-  assert(outcome.allowed, 'the call is allowed');
-  assert(outcome.allowed && outcome.reservedCents === 4, 'the estimate is reserved');
-  assert(fake.reserves.length === 1, 'one reservation, one call');
-  assert(fake.stops.length === 0, 'nothing was stopped');
+  assert(
+    Object.keys(fake.store).sort().join(',') === 'readDaily,stopRun',
+    'the store port has no writer, so a guard that runs twice cannot charge twice',
+  );
 });
 
-Deno.test('a step cap refuses the call and writes the stop before reserving', async () => {
+Deno.test('a call inside every cap is allowed after reading today once', async () => {
+  const fake = fakeStore({ cents: 20 });
+  const outcome = await guardModelCall({ store: fake.store, run: run(), estimateCents: 4, at: NOW });
+
+  assert(outcome.allowed, 'the call is allowed');
+  assert(outcome.allowed && outcome.spentCents === 20, 'the guard reports what today already holds');
+  assert(outcome.allowed && outcome.day === DAY, 'the guard reports the day it checked');
+  assert(fake.reads.length === 1, 'the day is read once');
+  assert(fake.stops.length === 0, 'nothing was stopped');
+  assert(fake.cents() === 20, 'the guard did not add to the day; ai_reserve does that');
+});
+
+Deno.test('a step cap refuses the call and writes the stop before reading the day', async () => {
   const fake = fakeStore();
   const outcome = await guardModelCall({
     store: fake.store,
     run: run({ steps: 25 }),
     estimateCents: 4,
+    at: NOW,
   });
 
   assert(!outcome.allowed, 'the call is refused');
   assert(!outcome.allowed && outcome.reason === 'step_cap', 'the reason is the step cap');
-  assert(fake.reserves.length === 0, 'no budget is reserved after a cap');
+  assert(fake.reads.length === 0, 'a capped run is refused before the day is even read');
   assert(fake.stops.length === 1, 'the run is stopped once');
   assert(fake.stops[0].reason.startsWith('step_cap: '), 'the stored reason is prefixed with its class');
   assert(fake.stops[0].runId === 'run-1' && fake.stops[0].ownerId === 'owner-1', 'the stop names the run and owner');
 });
 
-Deno.test('a database refusal stops the run even when the local check passed', async () => {
-  // The store's cap is 10 and the guard's is 100: the rejected reservation has
-  // to win, because two workers may have spent the day between the checks.
-  const fake = fakeStore({ capCents: 10 });
-  const outcome = await guardModelCall({ store: fake.store, run: run(), estimateCents: 50 });
+Deno.test('a day already at the cap refuses the call and stops the run', async () => {
+  const fake = fakeStore({ cents: 96 });
+  const outcome = await guardModelCall({ store: fake.store, run: run(), estimateCents: 5, at: NOW });
 
   assert(!outcome.allowed && outcome.reason === 'daily_cap', 'the refusal is a daily cap');
-  if (!outcome.allowed) assert(outcome.detail.includes('before the model call'), 'the detail says the call did not run');
+  if (!outcome.allowed) {
+    assert(outcome.detail.includes('before the model call'), 'the detail says the call did not run');
+    assert(outcome.detail.includes('96'), 'the detail names what today already spent');
+  }
   assert(fake.stops.length === 1, 'the run is stopped');
   assert(fake.stops[0].reason.startsWith('daily_cap: '), 'the stored reason is a daily cap');
+  assert(fake.cents() === 96, 'a refusal charges nothing');
+});
+
+Deno.test('a full total from yesterday does not stop today', async () => {
+  const fake = fakeStore({ cents: 100, day: '2026-11-30' });
+  const outcome = await guardModelCall({ store: fake.store, run: run(), estimateCents: 5, at: NOW });
+
+  assert(outcome.allowed, 'yesterday exhausting the cap does not refuse a call today');
+  assert(outcome.allowed && outcome.spentCents === 0, 'today starts at zero');
+  assert(fake.stops.length === 0, 'nothing was stopped');
 });
 
 // --- the forced runaway -----------------------------------------------------
@@ -185,14 +205,15 @@ Deno.test('a forced runaway stops at the step cap and stays inside the daily cap
   let tokensOut = 0;
   let refusal: { reason: string; detail: string } | null = null;
 
-  // A loop whose tool always fails: every iteration spends one cent and logs a
-  // step, so only the caps can end it.
+  // A loop whose tool always fails: every iteration spends one cent (as
+  // `ai_reserve` would) and logs a step, so only the caps can end it.
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const outcome = await guardModelCall({
       store: fake.store,
       run: run({ steps, tokensIn, tokensOut }),
       limits,
       estimateCents: 1,
+      at: NOW,
     });
 
     if (!outcome.allowed) {
@@ -200,17 +221,10 @@ Deno.test('a forced runaway stops at the step cap and stays inside the daily cap
       break;
     }
 
+    fake.charge(1);
     steps += 1;
     tokensIn += 100;
     tokensOut += 40;
-
-    await fake.store.reconcileDaily({
-      ownerId: 'owner-1',
-      reservedCents: outcome.reservedCents,
-      actualCents: 1,
-      tokensIn: 100,
-      tokensOut: 40,
-    });
   }
 
   assert(steps === 25, `the runaway stopped after 25 steps, not ${steps}`);
@@ -232,6 +246,7 @@ Deno.test('a runaway with an expensive call stops at the daily cap first', async
       run: run({ steps }),
       limits,
       estimateCents: 10,
+      at: NOW,
     });
 
     if (!outcome.allowed) {
@@ -239,6 +254,7 @@ Deno.test('a runaway with an expensive call stops at the daily cap first', async
       break;
     }
 
+    fake.charge(10);
     steps += 1;
   }
 
