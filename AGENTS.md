@@ -1,15 +1,26 @@
 # NOVA OS — repository instructions
 
-## Read the roadmap first
+## Plan of record
 
-[`docs/NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md`](docs/NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md)
-is the uploaded build roadmap and the plan of record for this repository.
-Read it in full before starting, resuming or reporting any phase work —
-including in a new session or after the conversation has been compacted.
+[`docs/NOVA_OS_Super_Agent_Roadmap.md`](docs/NOVA_OS_Super_Agent_Roadmap.md)
+is the plan of record: seven phases, worked strictly in order, 0 → 6. Read it
+in full before starting, resuming or reporting any phase work. A phase is done
+only when every acceptance criterion in it passes; do not start the next phase
+before that.
 
-Phase numbers in that file are authoritative. Some older pages under `docs/`
-use the repository's earlier labels for the replies/pipeline work and for
-delivery tracking; do not renumber the roadmap to match them.
+Progress lives in [`docs/super-agent-bookmark.md`](docs/super-agent-bookmark.md),
+not in memory. Before context is about to compact, before ending a session and
+at every phase or step boundary, rewrite its cursor line and append a log line
+with what finished and the next action. On every session start and immediately
+after a compaction, read the bookmark and the roadmap and resume at the
+recorded point — do not restart finished work and do not skip ahead.
+
+The two older roadmaps
+([`docs/NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md`](docs/NOVA_OS_Freebuff_Autonomous_Build_Roadmap.md),
+[`docs/Local-Reach-Workshop-Autonomy-Roadmap.md`](docs/Local-Reach-Workshop-Autonomy-Roadmap.md))
+and the phase tables below are kept as history and evidence for what the
+earlier phases built. Where they disagree with the super-agent roadmap, the
+super-agent roadmap wins.
 
 ## The owner's autonomy roadmap
 
