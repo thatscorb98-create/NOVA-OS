@@ -5,10 +5,10 @@ what was executed locally, and what could not be run because no Supabase,
 search, email or Stripe credentials exist in this environment.
 
 **Status: dry-run audit built and locally verified. A Supabase project now
-exists and the app has an in-app, no-command setup path, but its schema and
-functions are not deployed yet and search, email and Stripe keys are still
-missing. Phase 9 is not complete and nothing has been sent, charged or
-deployed.**
+exists, its migrations are applied and nine edge functions are deployed (deploy
+runs `46474992193` and `46480339718`), and the app has an in-app, no-command
+setup path; search, email and Stripe keys are still missing, so no live run has
+happened. Phase 9 is not complete and nothing has been sent or charged.**
 
 Live email, discovery, automatic production and payments remain off by default.
 The audit never turns them on.

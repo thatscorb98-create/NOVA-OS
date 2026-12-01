@@ -7,7 +7,7 @@ NOVA is the central intelligence. Around it sit six specialists: **ATLAS** (rese
 > **Current status: Phase Nine — always-on company loop.**
 > NOVA runs the company from a server-side queue. It watches the business, chooses the next useful action, gives it to the right specialist and reports what actually came back. There is no mission to create or assign: the autopilot tick calls the queue every five minutes, so the agents keep working while the phone is closed. Direct chat, project context and memory stay available on the phone. Nothing is scripted: with no API key the app says the core is offline instead of inventing an answer.
 >
-> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. A Supabase project has been created, but its schema and functions have not been deployed, so no edge function has run against a live backend, and nothing has been emailed, charged or delivered. No Stripe key is configured, so no Checkout Session has ever been created by this build.
+> **Cloud foundation:** discovery, outreach, quotes, Stripe checkout and verified payments, the reply pipeline, delivery tracking and the autonomous loop are built and checked against a local Postgres. A read-only dry-run audit checks RLS, grants, payment and delivery integrity, recovery, spending and every live gate, and stores pass/fail/blocked evidence. A Supabase project is connected and deployed: its migrations are applied and nine edge functions answered `/health` with `ok: true`. Nothing has been emailed, charged or delivered, and no draft or analysis has used a model because `NIM_API_KEY` is the owner's to add. No Stripe key is configured, so no Checkout Session has ever been created by this build.
 
 ---
 
@@ -94,7 +94,7 @@ There is no mission record, no plan approval step and no user-assigned task. The
 - Multi-device memory sync. Phase 1 adds optional owner accounts and a cloud queue, but the local ledger is not mirrored automatically.
 - Live email and live payments. Both have their backend and screens, but they ship switched off and no provider key is configured in this environment, so nothing has been sent or charged. Stripe test-mode checkout is implemented; with no Stripe key, no Checkout Session has been created by this build and no webhook has been received.
 - Automatic production. Delivery tracking records the work and the link to it, but no tool generates the deliverable and nothing is sent to a customer automatically.
-- Inbox sync. Replies are only recorded when the email provider POSTs to the webhook; the app does not poll a mailbox.
+- Inbox sync beyond the scheduled poll: replies arrive by webhook and `closer.check_inbox` polls every ten minutes, but only a reply whose `in_reply_to` matches a stored `provider_message_id` is attached; an unmatched message is counted and left alone.
 - Memory export/import.
 
 ## Run it
@@ -151,7 +151,7 @@ npx eas-cli@latest build --platform android --profile preview
 | --- | --- |
 | App name | NOVA OS |
 | Package | `com.novaos.app` |
-| Version / code | `0.14.0` / `26` (`versionCode` in `app.json`) |
+| Version / code | `0.16.0` / `28` (`versionCode` in `app.json`) |
 | Permissions | `INTERNET`, `VIBRATE` — nothing else is requested |
 | Icon | 512×512 (above every Android density bucket), plus adaptive foreground and monochrome layers on `#04050A` |
 | Splash | Generated mark on `#04050A`, 220 px wide, dark mode identical |

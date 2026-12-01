@@ -73,7 +73,8 @@ nothing in this phase flips them.
 - No scheduled rehearsal; it is owner-started only.
 - The rehearsal does not create a quote, an offer, a checkout or a payment by itself. Those are the
   real owner actions, and the harness only verifies their rows.
-- The APK for the rehearsal screen has not been built yet; the code ships in the next build.
+- The rehearsal screen ships in the 0.14.0 (26) APK; no rehearsal run has been
+executed against it yet.
 
 ## Evidence
 

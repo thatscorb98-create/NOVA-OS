@@ -222,8 +222,9 @@ would otherwise pass against an armed live row.
 - **No live day on the deployed account yet.** The deployed owner has
   `approvedSends: 0` and `cleanDays: 0`, so the step has never advanced or
   regressed against real provider events.
-- **No APK.** The two screens changed (`Outreach`, `Providers`) were typechecked,
-  not built or looked at on a device; `app.json` `versionCode` is unchanged.
+- **Not looked at on a device.** The two screens changed (`Outreach`, `Providers`)
+  are in the 0.16.0 (28) build (run `46459787744`), but were typechecked rather
+  than used on a device, and phase 6 did not bump `app.json` `versionCode`.
 - **Placement and bounce columns** on the Scoreboard are unchanged; this phase
   records nothing new there.
 - Phase 7 (reply handling) is untouched; replies still route through the existing
