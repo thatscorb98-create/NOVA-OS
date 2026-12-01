@@ -1519,6 +1519,102 @@ async function main() {
     'permission denied',
   );
 
+  // --- Phase 0, step 4: same-owner guard and the cost guard ------------------
+  // RLS can only check the row being written, so an owner could write its own
+  // owner_id against another owner's run. The composite key refuses it.
+  await expectError(
+    "A step cannot be written against another owner's run",
+    () =>
+      asOwner(ownerB, `insert into public.steps (owner_id, run_id, idx, kind, content)
+                       values ($1, $2, 9, 'note', '{}'::jsonb)`, [ownerB, runA.id]),
+    'foreign key',
+  );
+  await expectError(
+    "A tool call cannot be written against another owner's run",
+    () =>
+      asOwner(ownerB, `insert into public.tool_calls (owner_id, run_id, tool)
+                       values ($1, $2, 'web_search')`, [ownerB, runA.id]),
+    'foreign key',
+  );
+  await expectError(
+    "An approval cannot be written against another owner's run",
+    () =>
+      asOwner(ownerB, `insert into public.approvals (owner_id, run_id, tool_call)
+                       values ($1, $2, '{}'::jsonb)`, [ownerB, runA.id]),
+    'foreign key',
+  );
+
+  const ownStep = one(
+    await asOwner(
+      ownerA,
+      `insert into public.steps (owner_id, run_id, idx, kind, content)
+       values ($1, $2, 1, 'note', '{}'::jsonb) returning idx`,
+      [ownerA, runA.id],
+    ),
+  );
+  check('The owner can still write to its own run', ownStep.idx === 1);
+
+  const stoppedRun = one(
+    await client.query(
+      `update public.runs set status = 'stopped', stop_reason = 'step_cap: 25 steps', finished_at = now()
+       where id = $1 returning status, stop_reason, finished_at`,
+      [runA.id],
+    ),
+  );
+  check(
+    'A capped run is stopped with its reason and finish time recorded',
+    stoppedRun.status === 'stopped' &&
+      stoppedRun.stop_reason === 'step_cap: 25 steps' &&
+      stoppedRun.finished_at !== null,
+  );
+
+  // The daily total: reserved under a lock, refused when it would cross the cap,
+  // then reconciled to the real cost.
+  const dailyAllowed = call(
+    await asService('select public.daily_spend_reserve($1, 60, 1000, 500, 100)', [ownerA]),
+  );
+  check('The daily total accepts spend under the cap', dailyAllowed.ok === true && dailyAllowed.cents === 60);
+
+  const dailyRefused = call(
+    await asService('select public.daily_spend_reserve($1, 45, 0, 0, 100)', [ownerA]),
+  );
+  check(
+    'The daily total refuses spend that would cross the cap',
+    dailyRefused.ok === false && dailyRefused.reason === 'daily_cap' && dailyRefused.cents === 60,
+  );
+
+  const dailySettled = call(
+    await asService('select public.daily_spend_reconcile($1, 60, 12, 0, 0)', [ownerA]),
+  );
+  check(
+    'Reconciling swaps the estimate for the real cost',
+    dailySettled.cents === 12 && dailySettled.tokensIn === 1000 && dailySettled.tokensOut === 500,
+  );
+
+  const dailyState = call(await asService('select public.daily_spend_state($1)', [ownerA]));
+  check('The day total is stored and readable', dailyState.cents === 12);
+
+  const otherDaily = one(
+    await asOwner(ownerB, 'select count(*)::int as n from public.daily_spend where owner_id = $1', [ownerA]),
+  );
+  check("Another owner cannot read this owner's daily total", otherDaily.n === 0);
+
+  await expectError(
+    "An owner cannot read another owner's spend through the function",
+    () => asOwner(ownerB, 'select public.daily_spend_state($1)', [ownerA]),
+    'own spend',
+  );
+  await expectError(
+    'The app cannot write the daily total directly',
+    () => asOwner(ownerA, 'insert into public.daily_spend (owner_id) values ($1)', [ownerA]),
+    'permission denied',
+  );
+  await expectError(
+    'An app session cannot reserve daily spend',
+    () => asOwner(ownerA, 'select public.daily_spend_reserve($1, 1, 0, 0, 100)', [ownerA]),
+    'permission denied',
+  );
+
   await client.query('delete from public.runs where id = $1', [runB.id]);
   const orphanSteps = one(
     await client.query('select count(*)::int as n from public.steps where run_id = $1', [runB.id]),
