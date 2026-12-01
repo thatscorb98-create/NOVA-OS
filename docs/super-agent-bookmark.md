@@ -1,8 +1,8 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 0 of 6 — Foundation. Status: in progress — step 1 of 5 complete.
-Next action: phase 0 step 2 — one tool interface, wrapped around
-[`tool-inventory.md`](tool-inventory.md).**
+**Cursor: Phase 0 of 6 — Foundation. Status: in progress — step 2 of 5 complete.
+Next action: phase 0 step 3 — the run-log schema (`runs`, `steps`, `tool_calls`,
+`approvals`) as an additive migration with RLS on.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -26,7 +26,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | in progress — step 1 of 5 complete | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md) |
+| 0 | Foundation | in progress — step 2 of 5 complete | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); `supabase/functions/_shared/tools/` |
 | 1 | The Single Agent Loop | not started | — |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -44,4 +44,10 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   older roadmaps marked as history; position: phase 0 step 1.
 - 2026-12-01 — phase 0 step 1 done: tagged `v0.16.0-multiagent` at `acf8ae1` (the
   0.16.0/28 APK build commit, rollback point) and wrote `docs/tool-inventory.md`
-  (25 cloud handlers, 7 device tools, 9 entry points). Next: step 2, the tool interface.
+  (25 cloud handlers, 7 device tools, 9 entry points). Next: step 2.
+- 2026-12-01 — phase 0 step 2 done: one tool interface in
+  `supabase/functions/_shared/tools/` — contract, schema validator, registry with the
+  approval gate, structured failures and an output cap — and six tools wrapped over
+  existing code (web_search, fetch_page, save_note, create_job, draft_email,
+  send_email). 20 new tests; full function suite 123 passed. Next: step 3, the run-log
+  schema.
