@@ -3,6 +3,10 @@ name: phase0-step5-land
 # One-shot: assemble the phase 0 step 5 files from the payloads committed above
 # them, verify every file byte for byte against the locally tested commit, then
 # delete this workflow and the payloads in the same push. Not a permanent CI job.
+#
+# Second attempt: the first run refused to start because the llm patch blocks
+# carried two extra spaces of indentation. The patch and this comment are the
+# only changes; every digest below is unchanged.
 
 on:
   push:
