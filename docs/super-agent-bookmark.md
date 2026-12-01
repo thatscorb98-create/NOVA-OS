@@ -1,0 +1,40 @@
+# Super-agent roadmap bookmark
+
+**Cursor: Phase 0 of 6 — Foundation. Status: not started.**
+
+This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
+compacted session, a fresh checkout or a new agent never has to guess where the work
+stopped.
+
+## The bookmark rule
+
+- **Before context is about to compact**, before a session ends, and at every phase and
+  step boundary, rewrite the cursor line above and append a log line. Record the exact
+  phase, the exact step, what was just finished and the next action. Never leave a phase
+  boundary without updating it.
+- **On every session start and immediately after a compaction**, read this file and the
+  roadmap, then resume at the recorded point. Do not restart finished work and do not
+  skip ahead.
+- **Phases run in order, 0 → 6.** A phase is complete only when every acceptance
+  criterion in the roadmap is met and the evidence is linked below.
+- A bookmark may point at a phase whose criteria are only partly met: say so plainly in
+  the status (for example `in progress — step 3 of 7`) rather than rounding up.
+
+## Phase list (strict order)
+
+| # | Phase | Status | Evidence |
+| --- | --- | --- | --- |
+| 0 | Foundation | not started | — |
+| 1 | The Single Agent Loop | not started | — |
+| 2 | Its Own Computer and Browser | not started | — |
+| 3 | The Deliverable Factory | not started | — |
+| 4 | The Company-Running Layer | not started | — |
+| 5 | Memory, Evals and the Trust Ladder | not started | — |
+| 6 | Hardening and Operations | not started | — |
+
+Status values: `not started`, `in progress — step N of M`, `blocked — <reason>`,
+`complete — <evidence>`.
+
+## Log
+
+- 2026-12-01 — roadmap adopted; bookmark created; Phase 0 not started.
