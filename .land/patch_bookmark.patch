@@ -1,0 +1,52 @@
+@@FIND
+**Cursor: Phase 0 of 6 — Foundation. Status: in progress — step 4 of 5 complete.
+Next action: phase 0 step 5 — the company rulebook: one versioned `rules.md`
+loaded into every run and enforced in code.**
+@@REPLACE
+**Cursor: Phase 0 of 6 — Foundation. Status: in progress — all five steps
+done; 1 of the 4 acceptance criteria is demonstrated and 3 are open (see the
+last log entry). Next action: close them — registry `tool_calls` logging
+(step 3's table) and wrapping the remaining handlers, a real run whose steps and
+costs can be read back, and an Expo app check — then start phase 1 step 1.**
+@@END
+@@FIND
+| 0 | Foundation | in progress — step 4 of 5 complete | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); `supabase/functions/_shared/tools/`; `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql` |
+@@REPLACE
+| 0 | Foundation | in progress — all five steps done, 3 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/`; `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
+@@END
+@@FIND
+  including a forced-runaway loop that stops at 25 steps inside the daily cap.
+  Next: step 5, the company rulebook.
+@@REPLACE
+  including a forced-runaway loop that stops at 25 steps inside the daily cap.
+  Next: step 5, the company rulebook.
+- 2026-12-01 — the daily cap moved into `ai_reserve`, so it applies to every
+  model call rather than only to callers that remembered the guard. One additive
+  migration replaces `ai_reserve` (refuses with `daily_cap`, writes a `refused`
+  ledger row, charges neither ledger) and `ai_settle` (swaps the estimate for the
+  real cost on the day total), and adds `daily_cap_cents()` as the one place SQL
+  states the 100-cent cap. `cost_guard.ts` no longer writes the day — its store
+  port is `readDaily` + `stopRun` — so the guard is a cheap early check and
+  `ai_reserve` stays the authority. 9 new Postgres assertions (178 passed) and
+  the reworked guard still proves both runaway cases; 152 Deno tests, 11/11 E2E.
+  Known edges, documented in the migration: a call that settles after UTC
+  midnight reconciles against the new day (bounded by one estimate), and
+  `ai_fail` keeps the cents charged but adds no tokens.
+- 2026-12-01 — phase 0 step 5 done: `rules.md` v1 at the repo root is the
+  versioned rulebook (five rules, each naming where code refuses it), and
+  `_shared/tools/rules.ts` is the same rules as data with `rulesPrompt()` for the
+  model and `findForbiddenSecrets()` / `outcomePromiseIn()` /
+  `shouldAskForHelp()` as the enforcement. The registry now refuses an approved
+  send that carries a card number, security code, password or national ID, and
+  an approved send that promises a guarantee, a #1 ranking or a revenue increase;
+  a test reads `rules.md` and fails on any drift from the code. 12 new tests.
+- 2026-12-01 — Phase 0 acceptance criteria checked honestly. Demonstrated: the
+  forced runaway stops at the step cap inside the daily cap (offline test, and
+  the same cap in Postgres). **Open (3 of 4):** (a) the registry writes nothing
+  to `tool_calls`, and only 6 of the 25 cloud handlers are wrapped, so "every old
+  capability invoked through the registry with a logged result" is not true; (b)
+  no run has ever been produced, so "open any run in Supabase and see every step,
+  tool call, cost and decision" is a schema that exists, not a thing shown; (c)
+  the Expo app's files are untouched, but it has not been built or run against
+  this branch from this environment. Those three are the next action.
+@@END
