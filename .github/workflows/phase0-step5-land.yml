@@ -1,0 +1,99 @@
+name: phase0-step5-land
+
+# One-shot: assemble the phase 0 step 5 files from the payloads committed above
+# them, verify every file byte for byte against the locally tested commit, then
+# delete this workflow and the payloads in the same push. Not a permanent CI job.
+
+on:
+  push:
+    branches: [nova/phase1-2]
+    paths:
+      - '.github/workflows/phase0-step5-land.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 0
+
+      - name: Assemble the files and apply the patches
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          root = pathlib.Path('.')
+
+          WHOLE = {
+              'rules.md': ['.land/01_rules.md'],
+              'supabase/functions/_shared/tools/rules.ts': ['.land/02_rules.ts'],
+              'supabase/functions/tests/rules_test.ts': ['.land/03_rules_test.ts'],
+              'supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql': [
+                  '.land/04_1.sql', '.land/04_2.sql', '.land/04_3.sql',
+              ],
+              'supabase/functions/_shared/tools/cost_guard.ts': ['.land/05_1.ts', '.land/05_2.ts'],
+              'supabase/functions/_shared/tools/registry.ts': ['.land/06_registry.ts'],
+              'supabase/functions/tests/cost_guard_test.ts': ['.land/07_1.ts', '.land/07_2.ts'],
+          }
+
+          PATCHES = {
+              'supabase/functions/_shared/llm.ts': '.land/patch_llm.patch',
+              'supabase/tests/local/postgres_suite.mjs': '.land/patch_suite.patch',
+              'docs/super-agent-bookmark.md': '.land/patch_bookmark.patch',
+          }
+
+          for dest, chunks in WHOLE.items():
+              data = b''.join((root / chunk).read_bytes() for chunk in chunks)
+              target = root / dest
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_bytes(data)
+
+          for dest, patch in PATCHES.items():
+              target = root / dest
+              text = target.read_text(encoding='utf-8')
+              raw = (root / patch).read_text(encoding='utf-8')
+              for block in raw.split('@@FIND\n')[1:]:
+                  find, rest = block.split('\n@@REPLACE\n', 1)
+                  replace, _ = rest.split('\n@@END\n', 1)
+                  count = text.count(find)
+                  if count != 1:
+                      sys.exit('%s: a find block appears %d times' % (dest, count))
+                  text = text.replace(find, replace, 1)
+              target.write_text(text, encoding='utf-8')
+
+          print('assembled %d whole files and %d patched files' % (len(WHOLE), len(PATCHES)))
+          PY
+
+      - name: Verify every file matches the tested commit
+        run: |
+          set -euo pipefail
+          sha256sum -c - <<'SUMS'
+          d76cf924a2ef306a5e0728822981845509fb40922c0fdc35637735f45977eb29  rules.md
+          1124dcd6ee8c9713b9c2080c6b4002aeaa880758d5cd2c713652bba6ade9b9c6  supabase/functions/_shared/tools/rules.ts
+          8fbbb1a7e2edd0176de037e36c4d6121913d7c36ba098d10cf55577460d47a10  supabase/functions/tests/rules_test.ts
+          e3a5c1727a60a3cf071fda720605db949ea4b3124e21c22b34a86d125a276eb2  supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql
+          a741294a7174bd39878d667e03e0ccad72bb52592748d4d0e5573f5cd42b02a7  supabase/functions/_shared/tools/cost_guard.ts
+          566a0145027be91f08a6498307fcc74e45aa65761953e9492b5b6f5db55cf199  supabase/functions/_shared/tools/registry.ts
+          b03899fa6ed59571cb2885923ca5ce5d417094d0b4836c1acb80e814f1997005  supabase/functions/_shared/llm.ts
+          2ae6bc38d57b2ef8ae92ea89f3d7b81d86e8f84303edd5bb73bd89e6e1922c2f  supabase/functions/tests/cost_guard_test.ts
+          b8380743a41e1e3b234db57395d1884818c0ad70773151ed27e1027d1bf7597e  supabase/tests/local/postgres_suite.mjs
+          462680c50fc130852bce513960677181326052d3bbc717b0cbe210693f35800d  docs/super-agent-bookmark.md
+          SUMS
+
+      - name: Commit, remove the automation, and push
+        run: |
+          set -euo pipefail
+          rm -rf .land .github/workflows/phase0-step5-land.yml
+          git config user.name "Nova Agent"
+          git config user.email "agent@nova.local"
+          git add -A
+          git commit -m "Phase 0 step 5: the daily cap in ai_reserve and the company rulebook"
+          git push origin HEAD:nova/phase1-2
