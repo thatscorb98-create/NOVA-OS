@@ -1,0 +1,36 @@
+name: land07
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 0
+
+      - name: Apply the verified diff and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          wc -c .land07/b00 .land07/b01 .land07/b02 .land07/b03 .land07/b04 .land07/b05 .land07/b06 .land07/b07
+          cat .land07/b0* | base64 -d | gunzip > /tmp/land07.diff
+          echo "056dc4843f76b49fb40e12d11f2c60c525315c837b9a41081e4a82410dbc5884  /tmp/land07.diff" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/land07.diff
+          grep -F -q 'const compacted = compactMessages(messages, {' supabase/functions/_shared/agent/loop.ts
+          grep -F -q "export const STORED_OUTPUT_TOOL = 'read_stored_output';" supabase/functions/_shared/agent/context.ts
+          grep -F -q 'a huge tool output is stored behind a reference id' supabase/functions/tests/context_test.ts
+          grep -F -q 'registers all 30' docs/tool-inventory.md
+          grep -F -q 'Phase 1 step 5 done: context management' docs/super-agent-bookmark.md
+          git config user.name 'nova-land'
+          git config user.email 'nova-land@users.noreply.github.com'
+          git rm -r -q .land07
+          git rm -q .github/workflows/land07.yml
+          git add -A
+          git commit -m "Phase 1 step 5: compact old steps, store huge outputs, tier the model"
+          git push origin HEAD:nova/phase1-2
+          git log --oneline -2
