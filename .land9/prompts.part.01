@@ -1,0 +1,77 @@
+    assert(at > last, `${id} comes after the section before it`);
+    assert(occurrences(prompt, heading) === 1, `${id} has one heading`);
+    last = at;
+  }
+
+  assert(
+    prompt.startsWith(PROMPT_HEADINGS.identity),
+    'the prompt opens with identity and mission',
+  );
+  assert(
+    prompt.trimEnd().endsWith(sectionText('output')),
+    'the prompt ends with the output contract',
+  );
+});
+
+Deno.test('identity and mission is one paragraph about the studio and the agent', () => {
+  const identity = sectionText('identity');
+
+  assert(identity.includes('Local Reach Workshop'), 'the studio is named');
+  assert(identity.includes('fixed-scope'), 'the kind of work is stated');
+  assert(identity.includes('one run at a time'), 'the run boundary is stated');
+  assert(identity.includes('owner'), 'who the agent works for is stated');
+  assert(!identity.includes('\n'), 'it is one paragraph');
+});
+
+Deno.test('the hard rules are rulesPrompt() verbatim, every rule included', () => {
+  const rules = sectionText('rules');
+
+  assert(rules === rulesPrompt(), 'the rules section is the rulebook itself, not a paraphrase');
+  for (const id of ['spend', 'external_send', 'secrets', 'outcomes', 'stuck']) {
+    assert(rules.includes(`[${id}]`), `rule ${id} is present`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Company state
+// ---------------------------------------------------------------------------
+
+Deno.test('a company snapshot is rendered from its own values and source', () => {
+  const company = sectionText('company');
+
+  for (const offer of snapshot().offers) {
+    assert(company.includes(offer.name), `the offer ${offer.name} is listed`);
+    assert(company.includes(offer.price), 'its price is the snapshot price');
+    assert(company.includes(offer.delivery), 'its delivery window is the snapshot window');
+  }
+
+  assert(company.includes('discovered 12'), 'the pipeline counts are the snapshot counts');
+  assert(company.includes('paid 1'), 'the paid count is included');
+  assert(company.includes('atlas.research — running'), 'open jobs are listed with their status');
+  assert(company.includes(snapshot().constraints[0]), 'constraints are listed');
+  assert(company.includes(snapshot().source), 'the source is named');
+  assert(company.includes(snapshot().asOf), 'the time it was read is named');
+});
+
+Deno.test('a missing snapshot is said in words, with no numbers invented', () => {
+  const section = promptSections({ company: null, tools: [] }).find((s) => s.id === 'company');
+  if (!section) throw new Error('the prompt has no company section');
+  const company = section.text;
+
+  assert(company.includes('No company state was loaded'), 'the gap is stated');
+  assert(company.includes('ask the owner'), 'the model is told to ask instead of guessing');
+  assert(!/\d/.test(company), 'the section carries no number at all');
+  assert(!company.toLowerCase().includes('gbp'), 'no price is implied');
+});
+
+Deno.test('a partial snapshot says what is missing instead of filling it in', () => {
+  const company = sectionText('company');
+  const empty = buildSystemPrompt({
+    company: snapshot({ offers: [], pipeline: null, openJobs: [], constraints: [] }),
+    tools: [],
+  });
+
+  assert(company.length > 0, 'the full snapshot renders');
+  assert(empty.includes('none configured'), 'no offers is stated, not invented');
+  assert(empty.includes('no pipeline snapshot was loaded'), 'no pipeline is stated');
+  assert(empty.includes('Open jobs:\n- none'), 'no jobs is stated');
