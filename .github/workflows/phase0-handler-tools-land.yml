@@ -1,0 +1,31 @@
+name: phase0 handler tools land
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+      - name: Rebuild the payload
+        run: |
+          set -euo pipefail
+          cat .land/handlers.b64.* | base64 -d > /tmp/payload.tar.xz
+          ( cd /tmp && sha256sum -c "$GITHUB_WORKSPACE/.land/sums.txt" )
+          tar -xJf /tmp/payload.tar.xz -C "$GITHUB_WORKSPACE"
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land .github/workflows/phase0-handler-tools-land.yml
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add -A
+          git commit -m "Phase 0: register all 25 job handlers behind the tool registry"
+          git push origin HEAD:nova/phase1-2
