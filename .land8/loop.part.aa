@@ -76,3 +76,4 @@ const WORKING_NOTES = [
 ].join('\n');
 
 const OUTPUT_CONTRACT = [
+  'OUTPUT CONTRACT',
