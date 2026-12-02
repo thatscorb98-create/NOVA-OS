@@ -1,0 +1,72 @@
+name: phase0 live run
+
+# Produces the Phase 0 acceptance evidence against the real Supabase project:
+# one `runs` row, its steps and one `tool_calls` row per registry call, written
+# by the same registry the worker uses. Applies the Phase 0 migrations first so
+# the harness has its tables. Costs nothing: no model is called.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase0-live-run
+  cancel-in-progress: false
+
+jobs:
+  live-run:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link project and apply migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
+          supabase db push --yes --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}" --password "$SUPABASE_DB_PASSWORD"
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Record the run
+        env:
+          PHASE0_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          url=""
+          if [ -f supabase/.temp/pooler-url ]; then
+            url=$(cat supabase/.temp/pooler-url)
+          fi
+          if [ -z "$url" ]; then
+            ref="${{ secrets.SUPABASE_PROJECT_REF }}"
+            url="postgresql://postgres.${ref}@db.${ref}.supabase.co:5432/postgres"
+          fi
+          echo "database host: $(printf '%s' "$url" | sed -E 's#^[^:]+://[^@]*@##')"
+          PHASE0_DB_URL="$url" deno run -A --no-config scripts/phase0-live-run.ts
+
+      - name: Commit the evidence
+        run: |
+          set -euo pipefail
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add docs/phase0-run-evidence.json
+          git commit -m "Phase 0: evidence from the live acceptance run"
+          git push origin HEAD:nova/phase1-2
