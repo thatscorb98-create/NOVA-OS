@@ -29,7 +29,7 @@ jobs:
           test "$(sha256sum /tmp/bookmark.patch | cut -d' ' -f1)" = "17bd79e2d61a3ed0cbc98ff895a5caf70a0521cace4c3c16019715792193d305"
           git apply --check /tmp/bookmark.patch
           git apply /tmp/bookmark.patch
-          grep -q 'step 1 of 7 done' docs/super-agent-bookmark.md
+          grep -q 'the loop skeleton' docs/super-agent-bookmark.md
       - name: Commit and push
         run: |
           set -euo pipefail
