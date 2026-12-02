@@ -1,0 +1,106 @@
+        throw new Error('the planning tests do not pause');
+      },
+      async load() {
+        return null;
+      },
+    },
+    context: {
+      async save(input) {
+        saved = { messages: [...input.messages], nextIdx: input.idx + 1 };
+      },
+      async load() {
+        return saved;
+      },
+    },
+    runs: {
+      async load() {
+        return { ...base, status };
+      },
+      async restart() {
+        status = 'running';
+      },
+    },
+    steps: {
+      async logStep(input) {
+        rows.push({ idx: input.idx, kind: input.kind, content: input.content });
+      },
+      async finishRun() {
+        status = 'done';
+      },
+    },
+    model: {
+      estimateCents() {
+        return 1;
+      },
+      async call(request) {
+        modelCalls.push(request);
+        const next = replies.shift();
+        if (!next) throw new Error('the model was called more often than the test queued');
+        return next;
+      },
+    },
+  };
+
+  return { deps, run: base, modelCalls, rows, resume: options.resume };
+}
+
+// ---------------------------------------------------------------------------
+// The scratchpad tool
+// ---------------------------------------------------------------------------
+
+Deno.test('the scratchpad accepts a short plan and gives it back normalised', async () => {
+  const tool = writePlanTool();
+  const result = await tool.run({ plan: '  Read the shop page.\n\nPick the offer.\nDraft the email.  ' }, {
+    ownerId: 'owner-1',
+  });
+
+  assert(result.ok === true, 'a short plan is accepted');
+  assert(
+    planFromToolOutput(result.output) === 'Read the shop page.\nPick the offer.\nDraft the email.',
+    'the plan comes back with blank lines and padding removed',
+  );
+});
+
+Deno.test('an empty plan and a plan that is too long are refused', async () => {
+  const tool = writePlanTool();
+
+  const empty = await tool.run({ plan: '   \n  ' }, { ownerId: 'owner-1' });
+  assert(empty.ok === false && empty.error?.includes('at least one step') === true, 'an empty plan is refused');
+
+  const long = Array.from({ length: MAX_PLAN_LINES + 1 }, (_, index) => `step ${index + 1}`).join('\n');
+  const tooLong = await tool.run({ plan: long }, { ownerId: 'owner-1' });
+  assert(tooLong.ok === false, 'a plan longer than the cap is refused');
+  assert(tooLong.error?.includes(String(MAX_PLAN_LINES)) === true, 'the refusal names the cap');
+});
+
+Deno.test('the scratchpad is an ordinary write tool: no approval, logged like any other', () => {
+  const registry = createToolRegistry([writePlanTool()]);
+  const gate = registry.approvalFor(PLAN_TOOL);
+
+  assert(gate.required === false, 'writing the plan is not gated');
+  assert(gate.risk === 'write', 'it is a write');
+  assert(registry.has(PLAN_TOOL), 'the tool is registered');
+});
+
+// ---------------------------------------------------------------------------
+// The pure helpers
+// ---------------------------------------------------------------------------
+
+Deno.test('a stored conversation gives back the last plan it wrote', () => {
+  const messages: AgentMessage[] = [
+    { role: 'user', content: 'Research three prospects.' },
+    {
+      role: 'tool',
+      content: JSON.stringify({ ok: true, output: { plan: 'First plan.' }, error: null }),
+      toolCallId: 'call-1',
+    },
+    {
+      role: 'tool',
+      content: JSON.stringify({ ok: false, output: null, error: 'nope' }),
+      toolCallId: 'call-2',
+    },
+    {
+      role: 'tool',
+      content: JSON.stringify({ ok: true, output: { plan: 'Second plan.' }, error: null }),
+      toolCallId: 'call-3',
+    },
