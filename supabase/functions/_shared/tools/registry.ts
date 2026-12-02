@@ -47,6 +47,12 @@ export interface ToolRegistry {
   size(): number;
   /** What the model is shown. */
   definitions(): ModelToolDefinition[];
+  /**
+   * What the approval gate needs to know before a call runs. The registry owns
+   * this decision — the loop only asks it, so the two cannot disagree about
+   * which tools pause a run.
+   */
+  approvalFor(name: string): { required: boolean; risk: Risk | null };
   run(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -138,6 +144,16 @@ export function createToolRegistry(initial: Tool[] = []): ToolRegistry {
           parameters: tool.inputSchema,
         },
       }));
+    },
+
+    approvalFor(name: string): { required: boolean; risk: Risk | null } {
+      const tool = tools.get(name);
+      if (!tool) return { required: false, risk: null };
+
+      return {
+        required: APPROVAL_RISKS.has(tool.risk) || tool.requiresApproval === true,
+        risk: tool.risk,
+      };
     },
 
     async run(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {

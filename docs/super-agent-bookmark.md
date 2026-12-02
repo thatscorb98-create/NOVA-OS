@@ -1,12 +1,12 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 1 of
-7 done (the loop skeleton). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
+**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 2 of
+7 done (approval gating). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
 app run on a device) is recorded as blocked, not met: no device or emulator
 exists in this environment, and building, bundling and typechecking the app is
-the most that could be shown here. Next action: phase 1 step 2, approval gating —
-an `external_send`, `spend` or `requiresApproval` call pauses the run as
-`waiting_approval` and resumes on the owner's decision.**
+the most that could be shown here. Next action: phase 1 step 3, the system
+prompt structure — identity and mission, the hard rules, current company state,
+tool guidance and the output contract, in that order.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -31,7 +31,7 @@ stopped.
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
 | 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
-| 1 | The Single Agent Loop | in progress — step 1 of 7 (loop skeleton) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/tests/agent_loop_test.ts` |
+| 1 | The Single Agent Loop | in progress — step 2 of 7 (approval gating) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts` |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
 | 4 | The Company-Running Layer | not started | — |
@@ -236,3 +236,25 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   back to the model), and planning, compaction, a real model adapter (no
   `NIM_API_KEY`) and the repeated-action detector are later steps. Next action:
   step 2, approval gating.
+
+- 2026-12-02 — Phase 1 step 2 done: approval gating. A call the registry puts
+  behind an approval (`external_send`, `spend`, or `requiresApproval`, asked
+  through the new `ToolRegistry.approvalFor()`) now pauses the run instead of
+  running: `_shared/agent/loop.ts` stores the exact call through
+  `ApprovalPort.request()` (which moves the run to `waiting_approval`), saves
+  the conversation as a `note` step through `RunContextPort.save()`, and
+  returns `waiting_approval` with the approval id. Resuming with
+  `{ resume: { approvalId } }` loads the stored conversation and the decision:
+  `approved` runs the model's call once with the owner's approval, `edited` runs
+  the owner's input, `rejected` runs nothing and hands the model a rejection as
+  the tool result, and a `pending` decision re-reports the pause without a step.
+  The run is moved back to `running` by `RunLoader.restart()` only after a
+  decision, and the registry's own gate stays in place as the second line of
+  defence. A missing conversation or a missing approval fails the resume
+  honestly instead of guessing. 10 new offline tests in
+  `approval_gate_test.ts`; the step 1 spend test was updated because the
+  behaviour it described changed (it now pauses, and still never runs). Suite:
+  198 passed, 0 failed; `deno check` clean. Not done in this step: the Expo
+  cards that decide (step 6), a Supabase adapter for the two new ports (they
+  land with the worker wiring), planning and compaction, and a real model
+  adapter (no `NIM_API_KEY`). Next action: step 3, the system prompt structure.

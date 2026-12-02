@@ -1,3 +1,0 @@
-  assert(h.modelCalls.length === 0 && executed.length === 0, 'nothing was run');
-  assert(h.restarts === 0, 'a run with no decision is not restarted');
-});
