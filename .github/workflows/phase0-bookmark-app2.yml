@@ -1,0 +1,32 @@
+name: phase0 bookmark app retry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+      - name: Apply the bookmark patch
+        run: |
+          set -euo pipefail
+          cat .land5/bm2.b64.* | base64 -d > /tmp/bm2.patch
+          git apply --check /tmp/bm2.patch
+          git apply /tmp/bm2.patch
+          grep -q "part one: the app builds" docs/super-agent-bookmark.md
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land4 .land5 .github/workflows/phase0-bookmark-app.yml .github/workflows/phase0-bookmark-app2.yml
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add -A
+          git commit -m "Phase 0: bookmark records that the app bundles"
+          git push origin HEAD:nova/phase1-2
