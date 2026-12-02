@@ -302,7 +302,10 @@ Deno.test('save_note writes company memory for the owner', async () => {
 
   const row = fake.inserts[0];
   assert(row.owner_id === 'owner-1', 'owner scoped');
-  assert(row.source === 'tool', 'marked as a tool write');
+  // company_memory.source has a check constraint; anything outside this list
+  // makes save_note fail on every call, which the first live run showed.
+  const allowed = ['owner', 'agent', 'nova', 'mission', 'conversation', 'local_sync', 'system'];
+  assert(allowed.includes(row.source as string), `source ${String(row.source)} is refused by company_memory_source_check`);
   assert(row.text === 'Prices start at 250 pounds.', 'text stored');
 });
 

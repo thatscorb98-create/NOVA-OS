@@ -264,7 +264,7 @@ export function createCoreTools(deps: CoreDeps): Tool[] {
             owner_id: ctx.ownerId,
             scope,
             kind: typeof input.kind === 'string' ? input.kind : 'note',
-            source: 'tool',
+            source: 'agent',
             project_id: scope === 'project' ? input.projectId : null,
             text: String(input.note).trim(),
             tags,
