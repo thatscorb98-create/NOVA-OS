@@ -1,0 +1,100 @@
+diff --git a/supabase/functions/_shared/agent/loop.ts b/supabase/functions/_shared/agent/loop.ts
+index eb7dd62..d802890 100644
+--- a/supabase/functions/_shared/agent/loop.ts
++++ b/supabase/functions/_shared/agent/loop.ts
+@@ -7,9 +7,11 @@
+  *   run the tool calls -> repeat, until the model answers without a tool call,
+  *   a cap is hit, a gated call pauses the run, or it is stopped somewhere else.
+  *
+- * The system prompt is assembled from `rulesPrompt()`, so the rulebook the
+- * registry enforces in code is also the rulebook the model reads — there is one
+- * text, not two.
++ * The system prompt is built by `buildSystemPrompt()` in `prompt.ts`, in the
++ * roadmap's order: identity and mission, the hard rules from `rulesPrompt()`, the
++ * company state the caller loaded, the guidance for the tools this run really
++ * has, and the output contract. The rulebook the registry enforces in code is the
++ * rulebook the model reads — there is one text, not two.
+  *
+  * Every step passes `guardModelCall` before the model is called: the run's own
+  * caps (steps, tokens) and the owner's daily cap. A refusal there stops the run
+@@ -49,7 +51,7 @@
+ import { DEFAULT_COST_LIMITS, guardModelCall } from '../tools/cost_guard.ts';
+ import type { CostLimits, CostStore, RunUsage, StopReason } from '../tools/cost_guard.ts';
+ import type { ToolRegistry } from '../tools/registry.ts';
+-import { rulesPrompt } from '../tools/rules.ts';
++import { buildSystemPrompt, type CompanySnapshot } from './prompt.ts';
+ import type {
+   Approval,
+   ModelToolDefinition,
+@@ -58,35 +60,8 @@ import type {
+   ToolResult,
+ } from '../tools/types.ts';
+ 
+-// ---------------------------------------------------------------------------
+-// The prompt
+-// ---------------------------------------------------------------------------
+-
+-const IDENTITY = [
+-  'You are Nova, the operating agent for Local Reach Workshop, a small studio that',
+-  'sells fixed-scope local marketing deliverables. You work for the owner, one run',
+-  'at a time, on exactly the goal you were given.',
+-].join(' ');
+-
+-const WORKING_NOTES = [
+-  'HOW TO WORK',
+-  '- For a goal with more than three steps, plan first, then take one small verified step at a time.',
+-  '- Prefer a tool over a guess. Read a tool error instead of repeating the same call.',
+-  '- If a rule blocks you, stop and report it. Never look for a way around a rule.',
+-].join('\n');
+-
+-const OUTPUT_CONTRACT = [
+-  'OUTPUT CONTRACT',
+-  'End the run with a short plain-text summary: what you did, what is blocked, what the owner must decide.',
+-].join('\n');
+-
+-/**
+- * The text a run's system prompt starts with. Deterministic and fixed: the same
+- * goal produces the same prompt, so a run can be read back and understood later.
+- */
+-export function buildSystemPrompt(): string {
+-  return [IDENTITY, '', rulesPrompt(), '', WORKING_NOTES, '', OUTPUT_CONTRACT].join('\n');
+-}
++export { buildSystemPrompt };
++export type { CompanySnapshot };
+ 
+ // ---------------------------------------------------------------------------
+ // Ports
+@@ -215,6 +190,12 @@ export interface RunAgentInput {
+   limits?: CostLimits;
+   /** Per-call output cap for tool results, in characters. */
+   maxOutputChars?: number;
++  /**
++   * The company state the prompt describes, read before the run starts. Null or
++   * absent means none was loaded: the prompt says so and forbids guessing rather
++   * than inventing offers, prices or pipeline counts.
++   */
++  company?: CompanySnapshot | null;
+   /**
+    * Resume a run that paused on this approval instead of starting a step. The
+    * stored conversation is loaded, the owner's decision is applied, and the
+@@ -334,7 +315,19 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
+   const { deps } = input;
+   const { runId, ownerId } = input.run;
+ 
+-  const system = buildSystemPrompt();
++  // The prompt describes the tools this run really has and how each is gated.
++  const system = buildSystemPrompt({
++    company: input.company ?? null,
++    tools: deps.registry.definitions().map((definition) => {
++      const gate = deps.registry.approvalFor(definition.function.name);
++      return {
++        name: definition.function.name,
++        description: definition.function.description,
++        risk: gate.risk,
++        approvalRequired: gate.required,
++      };
++    }),
++  });
+   const messages: AgentMessage[] = [];
+ 
+   let steps = input.run.steps;
