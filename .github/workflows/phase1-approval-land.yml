@@ -1,0 +1,62 @@
+name: phase1-approval-land
+
+# One-shot landing for phase 1 step 2 (approval gating). It assembles the
+# payload parts already on the branch, verifies every file by sha256, and only
+# then commits. It removes itself and the payload in the same commit.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase1-approval-land
+  cancel-in-progress: false
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 1
+
+      - name: Assemble and verify
+        run: |
+          set -euo pipefail
+          base=.land8
+          loop=supabase/functions/_shared/agent/loop.ts
+          gate=supabase/functions/tests/approval_gate_test.ts
+          cat "$base"/loop.part.aa "$base"/loop.part.bb "$base"/loop.part.cc "$base"/loop.part.dd "$base"/loop.part.ee > "$loop"
+          cat "$base"/approval.part.aa "$base"/approval.part.bb "$base"/approval.part.cc "$base"/approval.part.dd "$base"/approval.part.ee > "$gate"
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          echo "loop     $(sha "$loop")"
+          echo "gate     $(sha "$gate")"
+          echo "registry $(sha "$base/registry.patch")"
+          echo "steptest $(sha "$base/steptest.patch")"
+          echo "bookmark $(sha "$base/bookmark.patch")"
+          test "$(sha "$loop")" = e50f6b5626057de43008a30b6d274dcf28422d82cc9fb65a9f6cd60cb1af3055
+          test "$(sha "$gate")" = f62760a902d501767f00a0fb704f2f682bab1ee3fca8c9634c0b06ec59e7276e
+          test "$(sha "$base/registry.patch")" = fcae1e27b707ac462b77cfcfbb383ed01ccfbf83af5fc75078096e49a19862fd
+          test "$(sha "$base/steptest.patch")" = 3049aedd9811c8c4ab49556ce2ad9a40aa6690ce604a3321f70c2c59add5cd03
+          test "$(sha "$base/bookmark.patch")" = af1c4c14db0ab80130bdfaf1050b134c3a6ed0e3dcb49aec8570f0e9dc42f441
+          git apply "$base/registry.patch"
+          git apply "$base/steptest.patch"
+          git apply "$base/bookmark.patch"
+          grep -q 'approvalFor' supabase/functions/_shared/tools/registry.ts
+          grep -q 'in progress — step 2 of 7 (approval gating)' docs/super-agent-bookmark.md
+          grep -q 'Phase 1 step 2 done: approval gating.' docs/super-agent-bookmark.md
+          git status --short
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land8 .github/workflows/phase1-approval-land.yml
+          git config user.name 'nova-autopilot'
+          git config user.email 'noreply@thatscorb98-create.github.io'
+          git add -A
+          git commit -m 'Phase 1 step 2: approval gating, with tests'
+          git push origin HEAD:nova/phase1-2
