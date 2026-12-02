@@ -1,9 +1,11 @@
+import { HANDLERS } from '../jobs.ts';
 import { adminClient } from '../supabase.ts';
 import { searchBusinesses } from '../providers/search.ts';
 import { fetchPageEvidence } from '../providers/website.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import type { AdminLike } from './core.ts';
 import { createCoreTools } from './core.ts';
+import { createHandlerTools } from './handler-tools.ts';
 import { toolCallLogger, type ToolCallWriter } from './logging.ts';
 import { createToolRegistry, type ToolRegistry } from './registry.ts';
 import type { Approval, ToolContext } from './types.ts';
@@ -11,11 +13,12 @@ import type { Approval, ToolContext } from './types.ts';
 /**
  * The only file in `tools/` that knows about the real world.
  *
- * `core.ts` stays dependency-free so it can be tested offline; this adapter
- * binds it to the service-role client and the two providers. Called once per
- * edge-function invocation, next to the existing handler setup.
+ * `core.ts` and `handler-tools.ts` stay dependency-free so they can be tested
+ * offline; this adapter binds them to the service-role client, the two
+ * providers and the worker's handler map. Called once per invocation, next to
+ * the existing handler setup.
  */
-export function coreToolRegistry(admin: SupabaseClient = adminClient()): ToolRegistry {
+export function agentToolRegistry(admin: SupabaseClient = adminClient()): ToolRegistry {
   const registry = createToolRegistry();
 
   const tools = createCoreTools({
@@ -27,6 +30,11 @@ export function coreToolRegistry(admin: SupabaseClient = adminClient()): ToolReg
   });
 
   for (const tool of tools) registry.register(tool);
+
+  // The worker's 25 job handlers, so work that used to be reachable only by
+  // queueing a job is now callable — and logged — through the registry.
+  for (const tool of createHandlerTools({ admin, handlers: HANDLERS })) registry.register(tool);
+
   return registry;
 }
 

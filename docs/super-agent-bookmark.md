@@ -1,10 +1,10 @@
 # Super-agent roadmap bookmark
 
 **Cursor: Phase 0 of 6 — Foundation. Status: in progress — all five steps
-done; 3 of the 4 acceptance criteria are still open (see the last log entry).
-Next action: wrap the remaining 19 of the 25 cloud handlers in the registry,
-produce one real run whose steps and costs can be read back in Supabase, and
-build/run the Expo app against this branch — then start phase 1 step 1.**
+done and criterion (a) closed in code; 2 of the 4 acceptance criteria are still
+open (see the last log entry). Next action: produce one real run whose steps and
+costs can be read back in Supabase, and build/run the Expo app against this
+branch — then start phase 1 step 1.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -28,7 +28,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | in progress — all five steps done, 3 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
+| 0 | Foundation | in progress — all five steps done, criterion (a) closed in code; 2 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
 | 1 | The Single Agent Loop | not started | — |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -121,5 +121,28 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   number refused by rule 3 is not stored; a failed insert is reported through
   `ctx.log` and does not change the call's result. `loggedToolContext()` and
   `coreToolContext()` build the context. 4 new tests with a fake writer.
-  Acceptance criterion (a) is still open for one reason only: 19 of the 25 cloud
-  handlers are not registered yet.
+  Acceptance criterion (a) was still open for one reason only: 19 of the 25 cloud
+  handlers were not registered yet.
+- 2026-12-02 — all 25 cloud handlers registered. `_shared/tools/handler-tools.ts`
+  describes every kind in `HANDLERS` with its own schema, risk class and the
+  inventory's idempotency flag. Three kinds (`memory.remember`,
+  `echo.draft_email`, `relay.send_email`) keep their core aliases (`save_note`,
+  `draft_email`, `send_email`) instead of a duplicate row, so 22 new tools bring
+  the registry to 28 and all 25 kinds are reachable. (The earlier note said 19
+  because it counted all six core tools as handler wrappers; `web_search`,
+  `fetch_page` and `create_job` are not job kinds.) Each tool builds the
+  `JobContext` the handler expects, with the run id standing in for the queued
+  job id — the owner when there is no run — and drops checkpoints rather than
+  writing to a job it does not own. `coreToolRegistry()` became
+  `agentToolRegistry()`, registering the six core tools plus the 22 handler
+  tools. A handler that reports `ok: false` in its result (`ai.probe`) is logged
+  as a failed call, not a success. 12 new tests: every kind has exactly one
+  spec, one registry reaches all 25 without duplicates, the production registry
+  wraps every handler, a logged handler call, a throw, a reported failure,
+  approval refusals for `relay_auto_send` and `ai_probe`, a card number refused
+  before approval, unknown fields refused, an uninstalled handler, a call with
+  no run, and the rehearsal stage enum against `REHEARSAL_STAGES`. Whole suite:
+  172 passed, 0 failed. Criterion (a) is closed in code; the live `tool_calls`
+  row still needs a real run, which is criterion (b). Next action: produce one
+  real run against Supabase, then build/run the Expo app against this branch —
+  then start Phase 1 step 1.

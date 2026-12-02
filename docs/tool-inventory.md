@@ -1,9 +1,14 @@
 # Tool inventory — Phase 0, step 1
 
-**Status: written 2026-12-01 for step 1; step 2 now wraps six of these capabilities
-behind one interface in `supabase/functions/_shared/tools/`** (web_search, fetch_page,
-save_note, create_job, draft_email, send_email). The rest are still only reachable as
-job kinds and are not yet wired into the loop.
+**Status: written 2026-12-01 for step 1; every capability below is now a registered
+tool.** `supabase/functions/_shared/tools/core.ts` holds the six tools written for the
+model (web_search, fetch_page, save_note, create_job, draft_email, send_email), and
+`supabase/functions/_shared/tools/handler-tools.ts` wraps the worker's job handlers:
+22 tools for the 25 kinds, because `memory.remember`, `echo.draft_email` and
+`relay.send_email` are already reachable as `save_note`, `draft_email` and
+`send_email`. `agentToolRegistry()` in `wiring.ts` registers all 28, so every kind is
+reachable through one registry and every call is written to `tool_calls`. The loop
+that chooses among them is Phase 1.
 
 This page records the capabilities that already exist so Phase 0 step 2 has something
 real to wrap. It adds no tool and changes no behaviour.
@@ -76,9 +81,11 @@ registry should wrap capabilities, not expose raw endpoints to the model.
   submit — that is Phase 2.
 - **No run, step, tool_call or approval tables**, so nothing records a run the way
   Phase 0 step 3 requires. The existing `agent_jobs` and job log are the closest thing.
-- **The registry exists (step 2) but is not wired into any edge function yet.** Six
-  tools are registered behind it; the loop that calls it is Phase 1, and recording
-  each call into `tool_calls` needs the step 3 migration.
+- **The registry is complete but no loop drives it yet.** All 25 kinds and the six
+  core tools are registered, and every call through `registry.run()` writes one
+  `tool_calls` row; nothing chooses a tool automatically until Phase 1. The `risk`
+  column above now drives the registry's approval gate, so every `spend` and
+  `external_send` row is approval-only.
 - **Retry safety is partial.** Nine handlers set an idempotency key; sixteen do not,
   and several of those send email or touch money state.
 - **Six personas, one queue.** The handler names (atlas, sterling, echo, closer, relay,
