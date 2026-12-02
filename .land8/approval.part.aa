@@ -1,0 +1,136 @@
+import {
+  runAgentLoop,
+  type AgentDeps,
+  type AgentMessage,
+  type AgentModelOutcome,
+  type AgentModelRequest,
+  type AgentRun,
+  type ApprovalRecord,
+  type ApprovalPort,
+  type RunContextPort,
+} from '../_shared/agent/loop.ts';
+import { createToolRegistry } from '../_shared/tools/registry.ts';
+import type { CostStore, DailyUsage } from '../_shared/tools/cost_guard.ts';
+import { utcDay } from '../_shared/tools/cost_guard.ts';
+import type { Approval, Tool, ToolContext } from '../_shared/tools/types.ts';
+
+/**
+ * Phase 1, step 2 tests — approval gating.
+ *
+ *   deno test --allow-env supabase/functions/tests/approval_gate_test.ts
+ *
+ * Offline: the pause, the approval row, the decision and the stored
+ * conversation are fakes. No database, no app, no provider, no model call.
+ *
+ * What these tests prove: an `external_send`, `spend` or `requiresApproval`
+ * call pauses the run as `waiting_approval` with the exact call stored; a run
+ * resumes only on a decision; `approved` runs the model's call, `edited` runs
+ * the owner's input, `rejected` runs nothing and tells the model so; a pending
+ * decision never steps the run; and a resume without its conversation or its
+ * approval fails instead of guessing.
+ */
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+const DAY = utcDay(new Date());
+
+function runRecord(overrides: Partial<AgentRun> = {}): AgentRun {
+  return {
+    runId: 'run-1',
+    ownerId: 'owner-1',
+    goal: 'Draft the outreach email for the plumber.',
+    status: 'running',
+    steps: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    ...overrides,
+  };
+}
+
+function textReply(text: string) {
+  return {
+    ok: true as const,
+    reply: { text, toolCalls: [], tokensIn: 10, tokensOut: 5 },
+  };
+}
+
+function callReply(name: string, input: unknown, id = 'call-1') {
+  return {
+    ok: true as const,
+    reply: { text: 'Calling the tool.', toolCalls: [{ id, name, input }], tokensIn: 20, tokensOut: 8 },
+  };
+}
+
+interface StepRow {
+  idx: number;
+  kind: string;
+  content: Record<string, unknown>;
+}
+
+interface ExecutedCall {
+  input: unknown;
+  approval: Approval | undefined;
+}
+
+function harness(options: {
+  replies?: AgentModelOutcome[];
+  tools?: Tool[];
+  approvals?: ApprovalRecord[];
+  saved?: { messages: AgentMessage[]; nextIdx: number } | null;
+  daily?: DailyUsage | null;
+  run?: Partial<AgentRun>;
+  resume?: { approvalId: string };
+} = {}) {
+  const replies = [...(options.replies ?? [])];
+  const modelCalls: AgentModelRequest[] = [];
+  const rows: StepRow[] = [];
+  const savedWrites: { idx: number; messages: AgentMessage[] }[] = [];
+  const requests: { call: { id: string; name: string; input: unknown }; risk: string | null }[] = [];
+  const verdicts = [...(options.approvals ?? [])];
+  const executed: ExecutedCall[] = [];
+
+  const finished: { status: string; summary: string }[] = [];
+
+  let saved = options.saved ?? null;
+  let status = 'running';
+  let restarts = 0;
+
+  const base = runRecord(options.run);
+
+  const store: CostStore = {
+    async readDaily() {
+      return options.daily ?? null;
+    },
+    async stopRun() {
+      throw new Error('a paused run is not a stopped run');
+    },
+  };
+
+  const approvals: ApprovalPort = {
+    async request(input) {
+      requests.push({ call: { id: input.call.id, name: input.call.name, input: input.call.input }, risk: input.risk });
+      status = 'waiting_approval';
+      return { approvalId: 'approval-1' };
+    },
+    async load({ approvalId }) {
+      return verdicts.find((verdict) => verdict.approvalId === approvalId) ?? null;
+    },
+  };
+
+  const context: RunContextPort = {
+    async save(input) {
+      savedWrites.push({ idx: input.idx, messages: input.messages });
+      saved = { messages: [...input.messages], nextIdx: input.idx + 1 };
+    },
+    async load() {
+      return saved;
+    },
+  };
+
+  const deps: AgentDeps = {
+    registry: createToolRegistry(options.tools ?? []),
+    store,
+    approvals,
+    context,
