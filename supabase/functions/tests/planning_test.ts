@@ -32,11 +32,12 @@ import type { Tool } from '../_shared/tools/types.ts';
  * Offline: the model, the run row, the step log and the conversation are fakes.
  * No database, no provider, no model call, no money.
  *
- * What these tests prove: the scratchpad tool validates a short plan; a run that
- * reaches three steps without one may only write one, and every other call is
- * refused with a tool result instead of run; a written plan is recorded as a
- * `note` step and recovered from the stored conversation on a resume; the plan
- * is shown to the model again every five steps; a replacement is counted; two
+ * What these tests prove: the scratchpad tool validates a short plan; a run may
+ * take three steps (one model call each, as the prompt says) without one and
+ * the fourth may only write it, with every other call refused with a tool
+ * result instead of run; a written plan is recorded as a `note` step and
+ * recovered from the stored conversation on a resume; the plan is shown to the
+ * model again five steps after it was written; a replacement is counted; two
  * ignored requests stop the run as `plan_required`; and a run without the
  * scratchpad tool is not enforced, so nothing else changes.
  */
@@ -252,14 +253,16 @@ Deno.test('the review message and the missing-plan error say what to do', () => 
 // The loop
 // ---------------------------------------------------------------------------
 
-Deno.test('a run that reaches three steps with no plan may only write one', async () => {
+Deno.test('the run may take three steps without a plan, and the fourth may only write one', async () => {
   const { tool: page, executed } = recordingTool('read_page');
   const h = harness({
     tools: [page, writePlanTool()],
     replies: [
       callReply('read_page', {}, 'call-1'),
       callReply('read_page', {}, 'call-2'),
-      callReply(PLAN_TOOL, { plan: 'Read the pages.\nDraft one email.\nReport what is blocked.' }, 'call-3'),
+      callReply('read_page', {}, 'call-3'),
+      callReply('read_page', {}, 'call-4'),
+      callReply(PLAN_TOOL, { plan: 'Read the pages.\nDraft one email.\nReport what is blocked.' }, 'call-5'),
       textReply('Done: read the page and wrote the plan.'),
     ],
   });
@@ -267,8 +270,15 @@ Deno.test('a run that reaches three steps with no plan may only write one', asyn
   const result = await runAgentLoop({ run: h.run, deps: h.deps });
 
   assert(result.status === 'done', 'the run finishes once the plan exists');
-  assert(executed.length === 1, 'the read before the threshold ran; the one after it was refused');
+  assert(
+    executed.length === PLAN_AFTER_STEPS,
+    `the first three steps ran and the fourth was refused, got ${executed.length}`,
+  );
   assert(result.steps >= PLAN_AFTER_STEPS, 'the run did reach three steps');
+  assert(
+    h.rows.filter((row) => row.content.error === 'plan_required').length === 1,
+    'only the fourth step was refused for planning',
+  );
 
   const refused = h.rows.find((row) => row.kind === 'tool' && row.content.error === 'plan_required');
   if (!refused) throw new Error('the refused call is not logged as a failed tool row');
@@ -317,6 +327,7 @@ Deno.test('the plan is shown again every five steps', async () => {
       callReply('read_page', {}, 'call-3'),
       callReply('read_page', {}, 'call-4'),
       callReply('read_page', {}, 'call-5'),
+      callReply('read_page', {}, 'call-6'),
       textReply('Done.'),
     ],
   });
@@ -340,6 +351,7 @@ Deno.test('the plan is shown again every five steps', async () => {
     .filter((entry) => entry.hit)
     .map((entry) => entry.index);
   assert(reviewSteps.every((index) => index >= 1), 'the review comes after the plan was written');
+  assert(reviewSteps[0] === PLAN_REREAD_EVERY, 'the plan is re-read five steps after it was written');
   assert(PLAN_REREAD_EVERY === 5, 'the re-read interval is five steps');
 });
 
@@ -380,7 +392,7 @@ Deno.test('a model that never writes the plan stops the run as plan_required', a
 
   assert(result.status === 'stopped', 'the run stops instead of running unplanned');
   assert(result.stopReason === 'plan_required', 'the stop reason says why');
-  assert(executed.length === 1, 'only the read before the threshold ran');
+  assert(executed.length === PLAN_AFTER_STEPS, 'only the steps before the threshold ran');
   assert(
     h.rows.filter((row) => row.content.error === 'plan_required').length >= PLAN_MAX_NUDGES,
     'every ignored request is logged',
@@ -463,6 +475,10 @@ Deno.test('the prompt tells the model to plan when the scratchpad is available',
 
   assert(withPlan.includes(`Write your plan with ${PLAN_TOOL}`), 'the planning rule is in the prompt');
   assert(withPlan.includes(`before the fourth step`), 'the threshold is stated');
+  assert(
+    withPlan.includes(`taken ${PLAN_AFTER_STEPS} steps`),
+    'the prompt states the same number the loop enforces, in the same unit',
+  );
   assert(withPlan.includes('Re-read it'), 'the re-read is stated');
   assert(!without.includes('Write your plan with'), 'no plan tool, no planning rule');
 });

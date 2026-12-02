@@ -4,10 +4,16 @@
  * The roadmap's three rules, as code:
  *
  *   1. a goal that takes more than three steps must have a plan, written with
- *      the scratchpad tool (`write_plan`) before the run goes further;
+ *      the scratchpad tool (`write_plan`) before the run takes its fourth;
  *   2. the plan is re-read every five steps, and replaced when reality has
  *      changed since it was written;
  *   3. steps stay small and verifiable, which is what the plan is for.
+ *
+ * A step is one model call — the unit the roadmap uses when it prefers the
+ * cheapest model for routine steps. It is not a log row: a turn's model row
+ * and its tool rows are several rows but one step. The loop counts these
+ * steps, so the threshold the model reads here and the one the loop enforces
+ * are the same number in the same unit.
  *
  * The scratchpad lives in the run itself: `write_plan` validates and returns
  * the plan, the loop records it as a `note` step and keeps it in memory, and a
@@ -22,10 +28,13 @@ import type { Tool } from '../tools/types.ts';
 /** The scratchpad tool's name. The loop checks for exactly this tool. */
 export const PLAN_TOOL = 'write_plan';
 
-/** A goal longer than this many steps must have a written plan. */
+/**
+ * The last step a run may take without a plan: the next one may only write it.
+ * A step is one model call, which is what the loop counts.
+ */
 export const PLAN_AFTER_STEPS = 3;
 
-/** The plan is re-read this often, once it exists. */
+/** The plan is re-read this many steps after it was written or last re-read. */
 export const PLAN_REREAD_EVERY = 5;
 
 /** How many times the loop asks for a missing plan before it stops the run. */
@@ -38,7 +47,7 @@ export const MAX_PLAN_LINES = 12;
 export interface RunPlan {
   text: string;
   lines: string[];
-  /** The step count when it was written or last replaced. */
+  /** The step count (model calls) when it was written or last replaced. */
   writtenAtStep: number;
   /** The step count when it was last re-read and shown to the model. */
   readAtStep: number;
@@ -109,7 +118,7 @@ export function planRequiredError(): string {
 
 /** The line the output contract adds about planning, once a plan tool exists. */
 export function planningGuidance(): string {
-  return `Write your plan with ${PLAN_TOOL} before the fourth step: this run stops and asks for one at that point. Re-read it when the run asks; replace it when reality changed.`;
+  return `Write your plan with ${PLAN_TOOL} before the fourth step: once this run has taken ${PLAN_AFTER_STEPS} steps, only ${PLAN_TOOL} will run until a plan exists. Re-read it when the run asks; replace it when reality changed.`;
 }
 
 // ---------------------------------------------------------------------------

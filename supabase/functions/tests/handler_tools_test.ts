@@ -114,6 +114,9 @@ Deno.test('all 25 abilities are reachable through one registry, and none twice',
 Deno.test('the registry the app builds wraps every handler and stays owner-scoped', () => {
   const registry = agentToolRegistry(fakeAdmin());
 
+  // 6 core tools, Phase 1's `write_plan` scratchpad, and 22 handler tools.
+  assert(registry.size() === 29, `expected 29 tools, got ${registry.size()}`);
+
   for (const kind of Object.keys(HANDLERS)) {
     const spec = HANDLER_TOOL_SPECS.find((entry) => entry.kind === kind);
     if (spec === undefined) throw new Error(`${kind} has no spec`);

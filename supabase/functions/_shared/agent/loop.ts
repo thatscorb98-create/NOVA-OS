@@ -32,11 +32,14 @@
  * own gate stays in place either way, so a call without an approval for that
  * exact tool cannot execute even if the loop asked.
  *
- * Planning (step 4): a run that reaches three steps without a plan may only write
- * one — every other call is refused with a tool result and a logged row — and a
- * plan is shown to the model again every five steps, with a written plan
- * recorded as a `note` step and recovered from the stored conversation on a
- * resume. Enforcement only applies when the registry carries `write_plan`.
+ * Planning (step 4): a step is one model call, which is the roadmap's unit for
+ * "use the cheapest model for routine steps" — not a log row, because a turn's
+ * model row and its tool rows are one step between them. A run may take three
+ * steps without a plan and no more: the fourth may only write one, and every
+ * other call in it is refused with a tool result and a logged row. A plan is
+ * shown to the model again five steps later, and a written plan is recorded as
+ * a `note` step and recovered from the stored conversation on a resume.
+ * Enforcement only applies when the registry carries `write_plan`.
  *
  * What this deliberately does not do yet, so nothing here overstates it:
  *
@@ -363,6 +366,12 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
   /** The plan this run is holding, and how often it has been asked for one. */
   let plan: RunPlan | null = null;
   let planNudges = 0;
+  /**
+   * Steps of work: one model call each, which is what the plan threshold
+   * counts. `steps` below is the log row index instead, and a turn's model row
+   * plus its tool rows are several rows but one step.
+   */
+  let planSteps = 0;
 
   const outcome = (
     status: LoopOutcome['status'],
@@ -401,8 +410,8 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
         plan = {
           text: written,
           lines: planLines(written),
-          writtenAtStep: steps,
-          readAtStep: steps,
+          writtenAtStep: planSteps,
+          readAtStep: planSteps,
           revisions: (previous?.revisions ?? 0) + 1,
         };
 
@@ -413,7 +422,8 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
           kind: 'note',
           content: {
             plan: plan.lines,
-            at_step: steps,
+            // The run's step count (model calls), not the row index.
+            at_step: planSteps,
             replaced: previous !== null,
             revisions: plan.revisions,
           },
@@ -500,6 +510,12 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
     messages.push({ role: 'user', content: input.run.goal });
   }
 
+  // One `assistant` message per completed step, stored with the conversation,
+  // so a resumed run counts the steps it already took instead of starting from
+  // zero and earning another three. A turn interrupted by an approval was
+  // saved with its message, so a resume counts that turn as it stands.
+  planSteps = messages.filter((message) => message.role === 'assistant').length;
+
   // A resumed run recovers the plan from the conversation it stored, so it is
   // never asked for a plan it already wrote.
   if (hasPlanTool && plan === null) {
@@ -537,9 +553,9 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
 
     // 2. Planning: a plan due for its re-read is shown again before the model
     //    answers, so the run compares it with what it has actually found.
-    if (hasPlanTool && plan !== null && steps - plan.readAtStep >= PLAN_REREAD_EVERY) {
-      messages.push({ role: 'user', content: planReviewMessage(plan, steps) });
-      plan = { ...plan, readAtStep: steps };
+    if (hasPlanTool && plan !== null && planSteps - plan.readAtStep >= PLAN_REREAD_EVERY) {
+      messages.push({ role: 'user', content: planReviewMessage(plan, planSteps) });
+      plan = { ...plan, readAtStep: planSteps };
     }
 
     // 3. The guard: run caps first, then today's spend.
@@ -653,9 +669,11 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
     let refusedForPlan = 0;
 
     for (const call of reply.toolCalls) {
-      if (hasPlanTool && plan === null && steps >= PLAN_AFTER_STEPS && !isPlanCall(call)) {
+      if (hasPlanTool && plan === null && planSteps >= PLAN_AFTER_STEPS && !isPlanCall(call)) {
         const refused: ToolResult = { ok: false, output: null, error: planRequiredError() };
 
+        // The row index, not the step count: this refusal is what the feed
+        // shows, and it costs a row like every other call.
         await deps.steps.logStep({
           runId,
           ownerId,
@@ -707,5 +725,8 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
         });
       }
     }
+
+    // The turn is done, whatever it called: that was one step of work.
+    planSteps += 1;
   }
 }

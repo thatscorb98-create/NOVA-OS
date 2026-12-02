@@ -6,9 +6,9 @@ model (web_search, fetch_page, save_note, create_job, draft_email, send_email), 
 `supabase/functions/_shared/tools/handler-tools.ts` wraps the worker's job handlers:
 22 tools for the 25 kinds, because `memory.remember`, `echo.draft_email` and
 `relay.send_email` are already reachable as `save_note`, `draft_email` and
-`send_email`. `agentToolRegistry()` in `wiring.ts` registers all 28, so every kind is
-reachable through one registry and every call is written to `tool_calls`. The loop
-that chooses among them is Phase 1.
+`send_email`. `agentToolRegistry()` in `wiring.ts` registers all 29 — those 28 plus Phase 1's
+`write_plan` scratchpad — so every kind is reachable through one registry and every
+call is written to `tool_calls`. The loop that chooses among them is Phase 1.
 
 This page records the capabilities that already exist so Phase 0 step 2 has something
 real to wrap. It adds no tool and changes no behaviour.

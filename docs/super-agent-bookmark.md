@@ -31,7 +31,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
+| 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers the 28 Phase 0 tools — 29 with Phase 1's `write_plan` — and the registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
 | 1 | The Single Agent Loop | in progress — step 4 of 7 (planning behaviour) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/agent/planning.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/_shared/tools/wiring.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts`; `supabase/functions/tests/planning_test.ts` |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -296,11 +296,28 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   replacement keeps its revision count (`replaced`, `revisions` in the note row),
   and the prompt gains the planning rule only when the registry carries the tool,
   so a run without it is not enforced. 13 new offline tests in
-  `planning_test.ts`; suite 224 passed, 0 failed; `deno check` clean. Limit,
-  stated plainly: the threshold counts the loop's step rows (a model row and a
-  tool row are each a step), so enforcement starts on the third row, not after
-  three completed actions; the "more than three steps" judgement is still the
-  model's before that point. Not done: context compaction and summary storage
-  (step 5), a real model adapter (no `NIM_API_KEY`), and a scratchpad row of its
-  own — the plan lives in the run log and the conversation. Next action: step 5,
-  context management.
+  `planning_test.ts`; suite 224 passed, 0 failed; `deno check` clean.   Limit, stated plainly: enforcement starts at the fourth step, and the "more
+  than three steps" judgement is still the model's before that point. Not done:
+  context compaction and summary storage (step 5), a real model adapter (no
+  `NIM_API_KEY`), and a scratchpad row of its own — the plan lives in the run log
+  and the conversation. Next action: step 5, context management.
+
+- 2026-12-02 — the planning rule and its enforcement now count the same unit.
+  They disagreed: `planningGuidance()` told the model to write the plan "before
+  the fourth step", while the loop compared its log-row index against
+  `PLAN_AFTER_STEPS`, and one turn is several rows — a model row plus one row
+  per call — so a run could be refused while taking its second step, with only
+  one action done. `loop.ts` now counts **steps of work**, one model call each:
+  `planSteps` starts from the `assistant` messages of the conversation a resumed
+  run loaded (a turn interrupted by an approval was saved with its message, so it
+  counts too) and moves by one per completed turn. The threshold reads that
+  counter, so three steps run unplanned and the fourth may only write the plan,
+  exactly what the prompt says; the missing-plan error still reports
+  `PLAN_AFTER_STEPS`. The five-step re-read counts the same steps, so it lands
+  five model calls after the plan instead of roughly two and a half turns.
+  `at_step` in the plan `note` row is that step count, not the row index.
+  `handler_tools_test.ts` now pins the production registry at 29, and
+  `docs/tool-inventory.md` says 29 too. Tests: `planning_test.ts` proves three
+  reads run and the fourth is refused, the re-read lands on the fifth step, an
+  unplanned run stops after three actions, and the prompt states the number the
+  loop enforces. Next action: step 5, context management.
