@@ -7,5 +7,11 @@
     }
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
-  "exclude": ["node_modules", "supabase/functions", "supabase/tests"]
+  // The app is the Expo project in src/. Two trees are Deno, not the app, and
+  // cannot typecheck under tsc: supabase/functions (edge functions: `.ts`
+  // imports, the `Deno` global, `npm:` specifiers) and scripts/phase0-live-run.ts,
+  // which imports them. Excluding supabase/functions is not enough on its own,
+  // because tsc still adds any file an included file imports; excluding scripts
+  // keeps the Deno harness from pulling the edge functions back in.
+  "exclude": ["node_modules", "scripts", "supabase/functions", "supabase/tests"]
 }
