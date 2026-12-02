@@ -1,0 +1,59 @@
+diff --git a/docs/super-agent-bookmark.md b/docs/super-agent-bookmark.md
+index 8b9258f..a62c050 100644
+--- a/docs/super-agent-bookmark.md
++++ b/docs/super-agent-bookmark.md
+@@ -1,12 +1,13 @@
+ # Super-agent roadmap bookmark
+ 
+-**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 2 of
+-7 done (approval gating). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
++**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 3 of
++7 done (system prompt structure). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
+ app run on a device) is recorded as blocked, not met: no device or emulator
+ exists in this environment, and building, bundling and typechecking the app is
+-the most that could be shown here. Next action: phase 1 step 3, the system
+-prompt structure — identity and mission, the hard rules, current company state,
+-tool guidance and the output contract, in that order.**
++the most that could be shown here. Next action: phase 1 step 4, planning
++behaviour — for a goal with more than three steps the first action writes a
++short plan, and the plan is re-read every five steps and updated when reality
++changes.**
+ 
+ This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
+ compacted session, a fresh checkout or a new agent never has to guess where the work
+@@ -31,7 +32,7 @@ stopped.
+ | # | Phase | Status | Evidence |
+ | --- | --- | --- | --- |
+ | 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
+-| 1 | The Single Agent Loop | in progress — step 2 of 7 (approval gating) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts` |
++| 1 | The Single Agent Loop | in progress — step 3 of 7 (system prompt structure) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts` |
+ | 2 | Its Own Computer and Browser | not started | — |
+ | 3 | The Deliverable Factory | not started | — |
+ | 4 | The Company-Running Layer | not started | — |
+@@ -258,3 +259,26 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
+   cards that decide (step 6), a Supabase adapter for the two new ports (they
+   land with the worker wiring), planning and compaction, and a real model
+   adapter (no `NIM_API_KEY`). Next action: step 3, the system prompt structure.
++
++- 2026-12-02 — Phase 1 step 3 done: the system prompt structure. The prompt moved
++  out of `loop.ts` into `_shared/agent/prompt.ts`, built from five sections in the
++  roadmap's order: identity and mission (one paragraph naming Local Reach
++  Workshop, the fixed-scope deliverables and the one-goal-per-run boundary); the
++  hard rules, which are `rulesPrompt()` verbatim so the rulebook the registry
++  enforces is the text the model reads; current company state, rendered from a
++  `CompanySnapshot` (offers and prices, pipeline counts, open jobs, constraints,
++  plus the source and the time it was read) — with no snapshot the section says
++  the state was not loaded, carries no number at all and forbids guessing;
++  tool guidance derived from `ToolRegistry.definitions()` and
++  `approvalFor()`, so every tool the run really has is listed once with its risk
++  and whether it pauses for an approval, followed by when to plan, when to ask
++  and how to report a blocker; and the output contract (done / blocked / needs
++  owner). `runAgentLoop()` takes an optional `company` snapshot and passes the
++  real tool list, and the prompt stays deterministic for the same inputs. 13 new
++  offline tests in `system_prompt_test.ts`, including one that drives the loop
++  and checks the prompt it actually sends. Suite: 211 passed, 0 failed; `deno
++  check` clean. Not done in this step: nothing reads a `CompanySnapshot` from the
++  database yet — the loop takes it as input and the worker wiring will load it;
++  planning, compaction, a real model adapter (no `NIM_API_KEY`) and the
++  repeated-action detector remain later steps. Next action: step 4, planning
++  behaviour.
