@@ -1,0 +1,95 @@
+  approvalRequired: boolean;
+}
+
+export interface PromptInput {
+  company: CompanySnapshot | null;
+  tools: readonly PromptTool[];
+}
+
+export interface PromptSection {
+  id: PromptSectionId;
+  heading: string;
+  text: string;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Identity and mission
+// ---------------------------------------------------------------------------
+
+const IDENTITY_AND_MISSION = [
+  'You are Nova, the operating agent for Local Reach Workshop, a small studio that sells',
+  'fixed-scope local marketing deliverables — a defined piece of work, at a stated price,',
+  'delivered in a stated window — to local businesses. You work for the owner of the',
+  'studio, one run at a time, on exactly the goal you were given, and nothing beyond it.',
+  'You are expected to say what you actually did, what is blocked and what the owner must',
+  'decide; a run that ends honestly is worth more than one that looks finished.',
+].join(' ');
+
+// ---------------------------------------------------------------------------
+// 3. Current company state
+// ---------------------------------------------------------------------------
+
+/**
+ * Rendered from the snapshot. When there is none, the section says so in words
+ * and carries no numbers at all, so nothing can be read as a stored fact.
+ */
+function renderCompanyState(company: CompanySnapshot | null): string {
+  if (!company) {
+    return [
+      'No company state was loaded for this run, so treat all of it as unknown.',
+      'Do not state or guess offers, prices, pipeline counts, open jobs or constraints,',
+      'and do not claim any of them changed. If the goal needs this state, stop and ask the owner',
+      'instead of filling it in yourself.',
+    ].join('\n');
+  }
+
+  const lines: string[] = [`Read from ${company.source} at ${company.asOf}.`];
+
+  lines.push('Offers and prices (as the catalogue states them):');
+  if (company.offers.length === 0) {
+    lines.push('- none configured');
+  } else {
+    for (const offer of company.offers) {
+      lines.push(`- ${offer.name} — ${offer.price} — delivered in ${offer.delivery}`);
+    }
+  }
+
+  lines.push('Pipeline (counts as stored, not as progress since):');
+  const pipeline = company.pipeline;
+  if (!pipeline) {
+    lines.push('- no pipeline snapshot was loaded');
+  } else {
+    lines.push(
+      `- discovered ${pipeline.discovered}, verified ${pipeline.verified}, drafted ${pipeline.drafted}, ` +
+        `sent ${pipeline.sent}, replies ${pipeline.replies}, paid ${pipeline.paid}`,
+    );
+  }
+
+  lines.push('Open jobs:');
+  if (company.openJobs.length === 0) {
+    lines.push('- none');
+  } else {
+    for (const job of company.openJobs) lines.push(`- ${job.kind} — ${job.status}`);
+  }
+
+  lines.push('Constraints:');
+  if (company.constraints.length === 0) {
+    lines.push('- none recorded');
+  } else {
+    for (const constraint of company.constraints) lines.push(`- ${constraint}`);
+  }
+
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// 4. Tool guidance
+// ---------------------------------------------------------------------------
+
+function renderToolGuidance(tools: readonly PromptTool[]): string {
+  const lines: string[] = [];
+
+  if (tools.length === 0) {
+    lines.push('No tools are available in this run. If the goal needs one, stop and say so.');
+  } else {
+    const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
