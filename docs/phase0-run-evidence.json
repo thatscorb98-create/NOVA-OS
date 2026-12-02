@@ -1,0 +1,140 @@
+{
+  "generatedAt": "2026-12-02T06:26:17.394Z",
+  "database": "aws-1-us-west-2.pooler.supabase.com",
+  "run": {
+    "id": "3003338a-87ca-4566-8f97-f91a2f644a8a",
+    "owner_id": "66d2900b-ac0a-4a27-a35d-94f9bff0e3a8",
+    "goal": "Phase 0 acceptance: every registry call writes one tool_calls row",
+    "status": "done",
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "cost_usd": "0.0000",
+    "created_at": "2026-12-02T06:26:16.556Z",
+    "finished_at": "2026-12-02T06:26:17.215Z",
+    "stop_reason": null
+  },
+  "steps": [
+    {
+      "idx": 0,
+      "kind": "tool",
+      "content": {
+        "ok": true,
+        "tool": "fetch_page",
+        "error": null
+      },
+      "created_at": "2026-12-02T06:26:16.941Z"
+    },
+    {
+      "idx": 1,
+      "kind": "tool",
+      "content": {
+        "ok": true,
+        "tool": "save_note",
+        "error": null
+      },
+      "created_at": "2026-12-02T06:26:16.988Z"
+    },
+    {
+      "idx": 2,
+      "kind": "tool",
+      "content": {
+        "ok": false,
+        "tool": "relay_create_payment_intent",
+        "error": "approval required: \"relay_create_payment_intent\" (write) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:17.032Z"
+    },
+    {
+      "idx": 3,
+      "kind": "tool",
+      "content": {
+        "ok": false,
+        "tool": "relay_record_payment",
+        "error": "approval required: \"relay_record_payment\" (write) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:17.078Z"
+    },
+    {
+      "idx": 4,
+      "kind": "tool",
+      "content": {
+        "ok": false,
+        "tool": "send_email",
+        "error": "approval required: \"send_email\" (external_send) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:17.122Z"
+    },
+    {
+      "idx": 5,
+      "kind": "note",
+      "content": {
+        "note": "Harness run: no model was called and no money moved. Three calls were refused by the approval gate on purpose.",
+        "calls": 5
+      },
+      "created_at": "2026-12-02T06:26:17.168Z"
+    }
+  ],
+  "toolCalls": [
+    {
+      "tool": "fetch_page",
+      "risk": "read",
+      "ok": true,
+      "duration_ms": 58,
+      "input": {
+        "hash": "e4bf0a19"
+      },
+      "output": null,
+      "created_at": "2026-12-02T06:26:16.698Z"
+    },
+    {
+      "tool": "save_note",
+      "risk": "write",
+      "ok": true,
+      "duration_ms": 56,
+      "input": {
+        "hash": "e091f7c0"
+      },
+      "output": null,
+      "created_at": "2026-12-02T06:26:16.761Z"
+    },
+    {
+      "tool": "relay_create_payment_intent",
+      "risk": "write",
+      "ok": false,
+      "duration_ms": 0,
+      "input": {
+        "hash": "036fe85c"
+      },
+      "output": {
+        "error": "approval required: \"relay_create_payment_intent\" (write) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:16.805Z"
+    },
+    {
+      "tool": "relay_record_payment",
+      "risk": "write",
+      "ok": false,
+      "duration_ms": 0,
+      "input": {
+        "hash": "650b602b"
+      },
+      "output": {
+        "error": "approval required: \"relay_record_payment\" (write) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:16.851Z"
+    },
+    {
+      "tool": "send_email",
+      "risk": "external_send",
+      "ok": false,
+      "duration_ms": 0,
+      "input": {
+        "hash": "0cf909b0"
+      },
+      "output": {
+        "error": "approval required: \"send_email\" (external_send) needs an approved call for this exact tool."
+      },
+      "created_at": "2026-12-02T06:26:16.897Z"
+    }
+  ]
+}
