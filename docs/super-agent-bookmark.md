@@ -1,10 +1,10 @@
 # Super-agent roadmap bookmark
 
 **Cursor: Phase 0 of 6 — Foundation. Status: in progress — all five steps
-done; 1 of the 4 acceptance criteria is demonstrated and 3 are open (see the
-last log entry). Next action: close them — registry `tool_calls` logging
-(step 3's table) and wrapping the remaining handlers, a real run whose steps and
-costs can be read back, and an Expo app check — then start phase 1 step 1.**
+done; 3 of the 4 acceptance criteria are still open (see the last log entry).
+Next action: wrap the remaining 19 of the 25 cloud handlers in the registry,
+produce one real run whose steps and costs can be read back in Supabase, and
+build/run the Expo app against this branch — then start phase 1 step 1.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -28,7 +28,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | in progress — all five steps done, 3 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/`; `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
+| 0 | Foundation | in progress — all five steps done, 3 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
 | 1 | The Single Agent Loop | not started | — |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -102,3 +102,24 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   tool call, cost and decision" is a schema that exists, not a thing shown; (c)
   the Expo app's files are untouched, but it has not been built or run against
   this branch from this environment. Those three are the next action.
+- 2026-12-02 — rulebook drift removed. `rules.md` and `rules.ts` no longer claim
+  that a spend tool cannot be registered as idempotent, or that anything reads a
+  trust-ladder flag: the unused `TRUST_LADDER_ENABLED` constant is gone and every
+  `enforcedBy` now names the approval gate that actually runs in
+  `createToolRegistry()`. Rule 3's card filter requires 4-digit grouping or an
+  issuer prefix plus a Luhn checksum, so a long order number passes; the
+  password filter wants a credential-shaped value, and the national-ID keyword
+  needs an explicit assignment, so honest copy passes. Rule 4's promise patterns
+  now skip negated sentences and fixed-price promises. A test asserts that
+  `rules.md` makes no claim the code does not perform. 8 new tests; the whole
+  Deno suite is 160 passed, 0 failed.
+- 2026-12-02 — registry run log. Every call — success, unknown tool, invalid
+  input, secret refusal, approval refusal or throw — is handed to
+  `ctx.recordToolCall` when the loop sets `runId`, and `_shared/tools/logging.ts`
+  inserts exactly one `tool_calls` row with the run, owner, tool, risk, ok,
+  duration and an input fingerprint. The row never holds the input, so a card
+  number refused by rule 3 is not stored; a failed insert is reported through
+  `ctx.log` and does not change the call's result. `loggedToolContext()` and
+  `coreToolContext()` build the context. 4 new tests with a fake writer.
+  Acceptance criterion (a) is still open for one reason only: 19 of the 25 cloud
+  handlers are not registered yet.

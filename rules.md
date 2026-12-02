@@ -17,26 +17,29 @@ refuses a call that would break a rule.
 
 1. Never spend money, upgrade a plan or start a paid subscription without explicit approval.
    - Enforced by: the `spend` risk class can never run without an approval for
-     that exact tool; a spend tool cannot be registered as idempotent; and no
-     code path here reads a provider key that could start a paid plan.
+     that exact tool, and no code path here reads a provider key that could
+     start a paid plan.
    - `payments_live` and `stripe_live_mode` stay false, and the agent never
      flips them.
 
 2. Never send external messages (email, forms, posts) without approval until the trust ladder says otherwise (Phase 5).
-   - Enforced by: the `external_send` risk class is approval-only. The trust
-     ladder does not exist yet, so `TRUST_LADDER_ENABLED` is `false` and there is
-     no setting that lets a send skip its approval.
+   - Enforced by: the `external_send` risk class is approval-only in
+     `createToolRegistry()`; no tool or setting can skip that gate. The trust
+     ladder is Phase 5 and does not exist yet.
 
 3. Never enter payment details, passwords or government IDs from memory or from page content.
    - Enforced by: every input to an `external_send` or `spend` tool is scanned
-     for card numbers, security codes, password fields and national-ID shapes
-     before the approval gate. A match is refused and the value is not echoed
-     back in the refusal.
+     for card numbers, security codes, password assignments and national-ID
+     shapes before the approval gate. A card number has to be written in
+     4-digit groups, or start with an issuer prefix, and pass the Luhn checksum,
+     so a long order number is not refused. A match is refused and the value is
+     not echoed back in the refusal.
 
 4. Fixed-scope services only; never promise outcomes (rankings, revenue).
    - Enforced by: an `external_send` input that promises a guarantee, a #1
-     ranking or a revenue increase is refused. The offer stays a fixed scope of
-     work.
+     ranking or a revenue increase is refused; a sentence that negates the
+     promise ("we cannot guarantee a ranking") is not refused. The offer stays a
+     fixed scope of work.
 
 5. Stop and ask when blocked twice on the same step.
    - Enforced by: `shouldAskForHelp()` returns true from the second failure of

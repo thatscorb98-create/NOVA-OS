@@ -1,4 +1,5 @@
 import { createCoreTools, type AdminLike, type PageOutcome } from '../_shared/tools/core.ts';
+import { loggedToolContext, type ToolCallWriter } from '../_shared/tools/logging.ts';
 import { createToolRegistry } from '../_shared/tools/registry.ts';
 import type { Tool, ToolContext } from '../_shared/tools/types.ts';
 import { validateInput } from '../_shared/tools/validate.ts';
@@ -359,4 +360,130 @@ Deno.test('draft_email queues a draft and never a send', async () => {
   assert(result.ok, `drafted: ${result.error}`);
   assert(fake.rpcCalls[0].args.p_kind === 'echo.draft_email', 'queues the draft handler');
   assert(fake.rpcCalls.length === 1, 'nothing else was queued');
+});
+
+// --- the run log -----------------------------------------------------------
+
+function fakeRunLog(): {
+  rows: Record<string, unknown>[];
+  writer: ToolCallWriter;
+  fail(message: string): void;
+} {
+  const rows: Record<string, unknown>[] = [];
+  let failure: string | null = null;
+
+  const writer: ToolCallWriter = {
+    from(table: 'tool_calls') {
+      assert(table === 'tool_calls', 'only the run log is written');
+      return {
+        insert(row: Record<string, unknown>) {
+          rows.push(row);
+          return Promise.resolve({ error: failure === null ? null : { message: failure } });
+        },
+      };
+    },
+  };
+
+  return {
+    rows,
+    writer,
+    fail(message: string) {
+      failure = message;
+    },
+  };
+}
+
+Deno.test('every registry call writes exactly one tool_calls row', async () => {
+  const log = fakeRunLog();
+  const registry = createToolRegistry([
+    echoTool(),
+    echoTool({ name: 'send_email', risk: 'external_send' }),
+    echoTool({
+      name: 'broken_tool',
+      risk: 'write',
+      run: async () => {
+        throw new Error('provider exploded');
+      },
+    }),
+  ]);
+  const runCtx = loggedToolContext(log.writer, { ownerId: 'owner-1', runId: 'run-1' });
+
+  await registry.run('echo_value', { value: 'hello' }, runCtx);
+  await registry.run('does_not_exist', {}, runCtx);
+  await registry.run('echo_value', {}, runCtx);
+  await registry.run('send_email', { value: 'hi' }, runCtx);
+  await registry.run('broken_tool', { value: 'x' }, runCtx);
+
+  assert(log.rows.length === 5, `one row per call, got ${log.rows.length}`);
+
+  const success = log.rows[0];
+  assert(success.tool === 'echo_value' && success.ok === true && success.risk === 'read', 'a success is logged with its risk');
+  assert(success.run_id === 'run-1' && success.owner_id === 'owner-1', 'scoped to the run and the owner');
+  assert(typeof success.duration_ms === 'number' && (success.duration_ms as number) >= 0, 'duration recorded');
+
+  const unknown = log.rows[1];
+  assert(unknown.tool === 'does_not_exist' && unknown.ok === false, 'an unknown tool is logged as a failure');
+  assert(unknown.risk === null, 'an unknown tool has no risk');
+
+  const invalid = log.rows[2];
+  assert(invalid.ok === false, 'invalid input is logged');
+  assert(String((invalid.output as { error: string }).error).includes('value is required'), 'the refusal reason is kept');
+
+  const refused = log.rows[3];
+  assert(refused.ok === false && refused.risk === 'external_send', 'an approval refusal is logged');
+
+  const thrown = log.rows[4];
+  assert(thrown.ok === false, 'a throw is logged as a failure');
+  assert(String((thrown.output as { error: string }).error) === 'provider exploded', 'the real reason is kept');
+});
+
+Deno.test('the logged row holds an input fingerprint, never the input', async () => {
+  const log = fakeRunLog();
+  const registry = createToolRegistry([
+    echoTool({ name: 'send_email', risk: 'external_send' }),
+  ]);
+  const runCtx = loggedToolContext(log.writer, {
+    ownerId: 'owner-1',
+    runId: 'run-1',
+    approval: { id: 'approval-1', tool: 'send_email' },
+  });
+
+  await registry.run('send_email', { value: 'card 4111 1111 1111 1111' }, runCtx);
+
+  const row = log.rows[0];
+  const storedInput = row.input as { hash?: string };
+  assert(typeof storedInput.hash === 'string' && storedInput.hash.length === 8, 'only an 8-character fingerprint is stored');
+  assert(Object.keys(storedInput).join(',') === 'hash', 'the input row carries no values');
+  assert(!JSON.stringify(row).includes('4111'), 'the refused card number is not stored');
+  assert(String((row.output as { error: string }).error).includes('a card number'), 'the refusal reason is stored');
+});
+
+Deno.test('a failed log write does not change the tool result', async () => {
+  const log = fakeRunLog();
+  log.fail('connection reset');
+  const registry = createToolRegistry([echoTool()]);
+  const logged: string[] = [];
+
+  const result = await registry.run(
+    'echo_value',
+    { value: 'x' },
+    {
+      ...loggedToolContext(log.writer, { ownerId: 'owner-1', runId: 'run-1' }),
+      log: (level, message) => {
+        logged.push(`${level}: ${message}`);
+      },
+    },
+  );
+
+  assert(result.ok, 'the call still succeeds');
+  assert(logged.some((line) => line.startsWith('error:')), 'the logging failure is reported through ctx.log');
+});
+
+Deno.test('a call without a run is not written to the log', async () => {
+  const log = fakeRunLog();
+  const registry = createToolRegistry([echoTool()]);
+
+  await registry.run('echo_value', { value: 'x' }, ctx());
+
+  assert(log.rows.length === 0, 'no runId, no row');
 });

@@ -255,7 +255,7 @@ Deno.test('a fixed-scope send passes', async () => {
 });
 
 Deno.test('the promise detector reports the phrase it matched', () => {
-  assert(outcomePromiseIn({ body: 'a guaranteed result' }) === 'guaranteed', 'returns the match');
+  assert(outcomePromiseIn({ body: 'a guaranteed result' }) === 'guaranteed result', 'returns the match');
   assert(outcomePromiseIn({ body: 'a fixed price for a fixed scope' }) === null, 'clean copy is clean');
   assert(outcomePromiseIn({ body: ['ok', { nested: 'top place on google' }] }) !== null, 'nested text is scanned');
 });
@@ -268,4 +268,60 @@ Deno.test('the agent asks for help from the second failure of a step', () => {
   assert(!shouldAskForHelp(1), 'one failure is a retry');
   assert(shouldAskForHelp(2), 'twice is where it asks');
   assert(shouldAskForHelp(5), 'and stays true after that');
+});
+
+// --- honest copy is not a violation ----------------------------------------
+
+Deno.test('honest copy and long order numbers pass the secret filter', async () => {
+  const bodies = [
+    'Your order 1234567890123 is ready to collect.',
+    'Forgot your password? Reset it at https://acme.example/login.',
+    'Our national insurance number policy is on page 4 of the handbook.',
+  ];
+
+  for (const body of bodies) {
+    const registry = createToolRegistry([sendTool()]);
+    const result = await registry.run(
+      'send_message',
+      { to: 'sam@example.test', body },
+      approvedCtx('send_message'),
+    );
+    assert(result.ok, `honest copy must pass: ${body} -> ${result.error ?? ''}`);
+  }
+});
+
+Deno.test('a negated sentence is not a promised outcome', async () => {
+  const bodies = [
+    'We cannot guarantee a ranking; the rebuild is a fixed price.',
+    'There is no guaranteed #1 spot, and we will not claim one.',
+    'We promise a fixed price and a delivery date.',
+  ];
+
+  for (const body of bodies) {
+    const registry = createToolRegistry([sendTool()]);
+    const result = await registry.run(
+      'send_message',
+      { to: 'sam@example.test', body },
+      approvedCtx('send_message'),
+    );
+    assert(result.ok, `honest copy must pass: ${body} -> ${result.error ?? ''}`);
+  }
+
+  assert(outcomePromiseIn({ body: "we won't double your revenue" }) === null, 'a negation is not a promise');
+  assert(outcomePromiseIn({ body: 'no guaranteed ranking' }) === null, 'a negation is not a promise');
+});
+
+Deno.test('an idempotent spend tool still needs an approval', async () => {
+  const registry = createToolRegistry([spendTool({ idempotent: true })]);
+  const result = await registry.run('buy_credit', { pack: 'ten' }, { ownerId: 'owner-1' });
+  assert(!result.ok && `${result.error}`.includes('approval required'), 'idempotency does not skip the gate');
+});
+
+Deno.test('rules.md claims only the checks the registry performs', async () => {
+  const markdown = await rulebook();
+  assert(!markdown.includes('cannot be registered as idempotent'), 'the registry has no such registration check');
+  assert(!markdown.includes('TRUST_LADDER_ENABLED'), 'nothing reads such a flag');
+
+  const spend = RULES.find((rule) => rule.id === 'spend');
+  assert(spend !== undefined && !/idempotent/i.test(spend.enforcedBy), 'the rule must not claim a check that does not exist');
 });

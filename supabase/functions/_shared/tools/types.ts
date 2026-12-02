@@ -43,12 +43,34 @@ export interface Approval {
   tool: string;
 }
 
+/**
+ * One line in the run log, handed to `ToolContext.recordToolCall` after every
+ * registry call. It has no input or output field on purpose: the input is a
+ * fingerprint, so a call refused for carrying a secret never stores the secret.
+ */
+export interface ToolCallRecord {
+  runId: string;
+  ownerId: string;
+  tool: string;
+  /** Null only when the call named a tool that is not registered. */
+  risk: Risk | null;
+  ok: boolean;
+  error: string | null;
+  durationMs: number;
+  /** A stable fingerprint of the input, never the input itself. */
+  inputHash: string;
+}
+
 export interface ToolContext {
   ownerId: string;
   /** Present only when the owner approved this exact tool call. */
   approval?: Approval;
   /** Per-call override of the output cap, in characters. */
   maxOutputChars?: number;
+  /** The run this call belongs to; logging happens when this and `recordToolCall` are set. */
+  runId?: string;
+  /** Where every call is logged. Set by `loggedToolContext()`; the registry awaits it. */
+  recordToolCall?: (record: ToolCallRecord) => void | Promise<void>;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', message: string, data?: Record<string, unknown>) => void | Promise<void>;
 }
 
