@@ -1,0 +1,60 @@
+name: phase1-prompt-land
+
+# One-shot landing for phase 1 step 3 (system prompt structure). It assembles the
+# payload parts already on the branch, verifies every file by sha256, and only
+# then commits. It removes itself and the payload in the same commit.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase1-prompt-land
+  cancel-in-progress: false
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 1
+
+      - name: Assemble and verify
+        run: |
+          set -euo pipefail
+          base=.land9
+          prompt=supabase/functions/_shared/agent/prompt.ts
+          gate=supabase/functions/tests/system_prompt_test.ts
+          cat "$base"/prompt.part.00 "$base"/prompt.part.01 "$base"/prompt.part.02 > "$prompt"
+          cat "$base"/prompts.part.00 "$base"/prompts.part.01 "$base"/prompts.part.02 "$base"/prompts.part.03 > "$gate"
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          echo "prompt   $(sha "$prompt")"
+          echo "gate     $(sha "$gate")"
+          echo "loop     $(sha "$base/loop.patch")"
+          echo "bookmark $(sha "$base/bookmark.patch")"
+          test "$(sha "$prompt")" = f1bc85deb0e7987eb81e849082396cab3f2a4efbd7a6e1145af3d90562d657f3
+          test "$(sha "$gate")" = 19cfcf17605c659bbf74ec8207c92a3ba60dfbfc235dd837416aa86ef8bc2014
+          test "$(sha "$base/loop.patch")" = fd2dd73463c5a1a2ac0674fa92c3d9fb46fe4f0bd6928f568133d7aa4345517c
+          test "$(sha "$base/bookmark.patch")" = a3df5e739fc5f3135c6f9e1fde902eeb71623d3fd39b3728ae7a47fe6ac8cc0e
+          git apply "$base/loop.patch"
+          git apply "$base/bookmark.patch"
+          grep -q "from './prompt.ts'" supabase/functions/_shared/agent/loop.ts
+          grep -q 'CURRENT COMPANY STATE' "$prompt"
+          grep -q 'in progress — step 3 of 7 (system prompt structure)' docs/super-agent-bookmark.md
+          grep -q 'Phase 1 step 3 done: the system prompt structure.' docs/super-agent-bookmark.md
+          git status --short
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land9 .github/workflows/phase1-prompt-land.yml
+          git config user.name 'nova-autopilot'
+          git config user.email 'noreply@thatscorb98-create.github.io'
+          git add -A
+          git commit -m 'Phase 1 step 3: system prompt structure, with tests'
+          git push origin HEAD:nova/phase1-2
