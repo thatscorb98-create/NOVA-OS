@@ -1,0 +1,149 @@
+import {
+  buildSystemPrompt,
+  runAgentLoop,
+  type AgentDeps,
+  type AgentModelOutcome,
+  type AgentModelRequest,
+  type AgentRun,
+} from '../_shared/agent/loop.ts';
+import { createToolRegistry } from '../_shared/tools/registry.ts';
+import { rulesPrompt } from '../_shared/tools/rules.ts';
+import type { CostStore, DailyUsage } from '../_shared/tools/cost_guard.ts';
+import { DEFAULT_COST_LIMITS, utcDay } from '../_shared/tools/cost_guard.ts';
+import type { Tool, ToolCallRecord } from '../_shared/tools/types.ts';
+
+/**
+ * Phase 1, step 1 tests — the single agent loop skeleton.
+ *
+ *   deno test --allow-env supabase/functions/tests/agent_loop_test.ts
+ *
+ * Offline: the loop is pure plus ports, so every model call, every stop and
+ * every step row here is a fake. No database, no provider, no model call, no
+ * money.
+ *
+ * What these tests are for: proving the loop cannot pass a cap (the daily cap
+ * is checked before the call and again when the ledger refuses it), cannot step
+ * a closed run, cannot reach a tool without the registry's gate, and always
+ * ends with a status the run log can show.
+ */
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+const DAY = utcDay(new Date());
+
+function runRecord(overrides: Partial<AgentRun> = {}): AgentRun {
+  return {
+    runId: 'run-1',
+    ownerId: 'owner-1',
+    goal: 'Research one prospect and say what to do next.',
+    status: 'running',
+    steps: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    ...overrides,
+  };
+}
+
+function textReply(text: string, overrides: Partial<{ tokensIn: number; tokensOut: number }> = {}) {
+  return {
+    ok: true as const,
+    reply: {
+      text,
+      toolCalls: [],
+      tokensIn: overrides.tokensIn ?? 10,
+      tokensOut: overrides.tokensOut ?? 5,
+    },
+  };
+}
+
+function toolReply(name: string, input: unknown, text = '') {
+  return {
+    ok: true as const,
+    reply: {
+      text,
+      toolCalls: [{ id: 'call-1', name, input }],
+      tokensIn: 20,
+      tokensOut: 8,
+    },
+  };
+}
+
+interface StepRow {
+  runId: string;
+  ownerId: string;
+  idx: number;
+  kind: string;
+  content: Record<string, unknown>;
+}
+
+function harness(options: {
+  replies?: AgentModelOutcome[];
+  daily?: DailyUsage | null;
+  run?: Partial<AgentRun>;
+  statusAtLoad?: () => AgentRun['status'];
+  tools?: Tool[];
+} = {}) {
+  const replies = [...(options.replies ?? [])];
+  const modelCalls: AgentModelRequest[] = [];
+  const stops: { runId: string; ownerId: string; reason: string }[] = [];
+  const rows: StepRow[] = [];
+  const finished: Record<string, unknown>[] = [];
+  const toolRecords: ToolCallRecord[] = [];
+  const base = runRecord(options.run);
+
+  const store: CostStore = {
+    async readDaily() {
+      return options.daily ?? null;
+    },
+    async stopRun(input) {
+      stops.push(input);
+    },
+  };
+
+  const deps: AgentDeps = {
+    registry: createToolRegistry(options.tools ?? []),
+    store,
+    runs: {
+      async load() {
+        return { ...base, status: options.statusAtLoad?.() ?? base.status };
+      },
+    },
+    steps: {
+      async logStep(input) {
+        rows.push(input);
+      },
+      async finishRun(input) {
+        finished.push(input);
+      },
+    },
+    model: {
+      estimateCents() {
+        return 3;
+      },
+      async call(request) {
+        modelCalls.push(request);
+        const next = replies.shift();
+        if (!next) throw new Error('the model was called more often than the test queued');
+        return next;
+      },
+    },
+    toolLog(record) {
+      toolRecords.push(record);
+    },
+  };
+
+  return { deps, base, modelCalls, stops, rows, finished, toolRecords };
+}
+
+function echoTool(overrides: Partial<Tool> = {}): Tool {
+  return {
+    name: 'echo_value',
+    description: 'Return the value it was given, for loop tests only.',
+    risk: 'read',
+    idempotent: true,
+    inputSchema: {
+      type: 'object',
+      properties: { value: { type: 'string', minLength: 1 } },
+      required: ['value'],
