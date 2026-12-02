@@ -1,0 +1,55 @@
+    lines.push(`You have ${sorted.length} tool${sorted.length === 1 ? '' : 's'}, and only these:`);
+    for (const tool of sorted) {
+      const gate = tool.approvalRequired
+        ? `risk ${tool.risk ?? 'write'}; pauses the run for the owner's approval`
+        : `risk ${tool.risk ?? 'read'}; runs without approval`;
+      lines.push(`- ${tool.name} (${gate}) — ${tool.description}`);
+    }
+  }
+
+  lines.push(
+    'Plan first when the goal needs more than three steps or more than one tool: write the plan down, then take one small verified step at a time.',
+    'Ask the owner instead of guessing when the goal is ambiguous, when a rule blocks you, or when the same step has failed twice.',
+    'You cannot approve your own call. A gated call pauses the run and waits for the owner; it does not run because you asked twice.',
+    'Report a blocker as three things: what you tried, what stopped it, and what the owner must decide.',
+  );
+
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// 5. Output contract
+// ---------------------------------------------------------------------------
+
+const OUTPUT_CONTRACT = [
+  'End every run with a short plain-text summary, in this order:',
+  '- done: what actually happened, only what a tool result showed',
+  '- blocked: what stopped you and the rule or error that stopped it, or "nothing"',
+  '- needs owner: the decision or action the owner must take, or "none"',
+  'Never claim work no tool returned, and never describe a run you did not finish.',
+].join('\n');
+
+// ---------------------------------------------------------------------------
+// The prompt
+// ---------------------------------------------------------------------------
+
+/** The five sections, in order, each with the heading it is written under. */
+export function promptSections(input: PromptInput): PromptSection[] {
+  return [
+    { id: 'identity', heading: PROMPT_HEADINGS.identity, text: IDENTITY_AND_MISSION },
+    { id: 'rules', heading: PROMPT_HEADINGS.rules, text: rulesPrompt() },
+    { id: 'company', heading: PROMPT_HEADINGS.company, text: renderCompanyState(input.company) },
+    { id: 'tools', heading: PROMPT_HEADINGS.tools, text: renderToolGuidance(input.tools) },
+    { id: 'output', heading: PROMPT_HEADINGS.output, text: OUTPUT_CONTRACT },
+  ];
+}
+
+/**
+ * The system prompt for one run. Deterministic: the same company snapshot and
+ * tool list always produce the same string.
+ */
+export function buildSystemPrompt(input: PromptInput = { company: null, tools: [] }): string {
+  return promptSections(input)
+    .map((section) => `${section.heading}\n${section.text}`)
+    .join('\n\n');
+}
