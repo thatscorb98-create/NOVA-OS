@@ -1,0 +1,9 @@
+01	rules.md
+02	docs/super-agent-bookmark.md
+03	supabase/functions/_shared/tools/rules.ts
+04	supabase/functions/_shared/tools/registry.ts
+05	supabase/functions/_shared/tools/types.ts
+06	supabase/functions/_shared/tools/logging.ts
+07	supabase/functions/_shared/tools/wiring.ts
+08	supabase/functions/tests/rules_test.ts
+09	supabase/functions/tests/tool_registry_test.ts
