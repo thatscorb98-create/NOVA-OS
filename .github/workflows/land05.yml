@@ -1,0 +1,37 @@
+name: land05
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 0
+
+      - name: Apply the verified diff and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          wc -c .land05/b00 .land05/b01 .land05/b02
+          sha256sum .land05/b00 .land05/b01 .land05/b02
+          cat .land05/b00 .land05/b01 .land05/b02 | base64 -d | gunzip > /tmp/land05.diff
+          echo "f820d35001ad94f69bd17341771d573bb50421431580f1eef134ceb708f42418  /tmp/land05.diff" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/land05.diff
+          grep -F -q 'planSteps >= PLAN_AFTER_STEPS' supabase/functions/_shared/agent/loop.ts
+          grep -F -q 'will run until a plan exists' supabase/functions/_shared/agent/planning.ts
+          grep -F -q 'the first three steps ran and the fourth was refused' supabase/functions/tests/planning_test.ts
+          grep -F -q 'registers all 29' docs/tool-inventory.md
+          grep -F -q 'three steps run unplanned' docs/super-agent-bookmark.md
+          git config user.name 'nova-land'
+          git config user.email 'nova-land@users.noreply.github.com'
+          git rm -r -q .land05
+          git rm -q .github/workflows/land05.yml
+          git add -A
+          git commit -m "Phase 1 step 4: one step is one model call, so the fourth is the planned one"
+          git push origin HEAD:nova/phase1-2
+          git log --oneline -2
