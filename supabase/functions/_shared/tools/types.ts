@@ -91,6 +91,14 @@ export interface Tool {
   risk: Risk;
   /** True only when repeating the same call is harmless. */
   idempotent: boolean;
+  /**
+   * Set when a call must never run on the model's own decision even though its
+   * risk class is `write` — money state, for example, which is not spending and
+   * not an external send but is still not something to record unasked. The
+   * registry treats it exactly like a spend or external_send call. Defaults to
+   * false.
+   */
+  requiresApproval?: boolean;
   /** Optional per-tool cap; the registry also has a default. */
   maxOutputChars?: number;
   run(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;

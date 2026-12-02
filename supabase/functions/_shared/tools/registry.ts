@@ -18,8 +18,10 @@ import { validateInput } from './validate.ts';
  *   1. the input is validated against the tool's schema before it runs;
  *   2. the company rules in `rules.md` are enforced here, not in a prompt — a
  *      spend or external_send call cannot run without an approval for that
- *      exact tool, and a call that would carry a password, a card number or a
- *      promised outcome is refused before the approval is even offered;
+ *      exact tool, and neither can a `write` tool that declares
+ *      `requiresApproval` (the two tools that record money state do); a call
+ *      that would carry a password, a card number or a promised outcome is
+ *      refused before the approval is even offered;
  *   3. a failure becomes a structured `{ ok: false, error }`, never a throw
  *      into the agent loop;
  *   4. output is capped, so one tool cannot flood the model's context.
@@ -181,13 +183,14 @@ export function createToolRegistry(initial: Tool[] = []): ToolRegistry {
         }
       }
 
-      if (APPROVAL_RISKS.has(tool.risk)) {
+      const approvalOnly = APPROVAL_RISKS.has(tool.risk) || tool.requiresApproval === true;
+      if (approvalOnly) {
         const approved = ctx.approval?.tool === name && typeof ctx.approval.id === 'string' && ctx.approval.id.length > 0;
         if (!approved) {
           return await finish({
             ok: false,
             output: null,
-            error: `approval required: "${name}" is a ${tool.risk} tool and has no approved call.`,
+            error: `approval required: "${name}" (${tool.risk}) needs an approved call for this exact tool.`,
           }, tool.risk);
         }
       }

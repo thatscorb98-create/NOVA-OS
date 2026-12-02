@@ -1,10 +1,11 @@
 # Super-agent roadmap bookmark
 
 **Cursor: Phase 0 of 6 — Foundation. Status: in progress — all five steps
-done and criterion (a) closed in code; 2 of the 4 acceptance criteria are still
-open (see the last log entry). Next action: produce one real run whose steps and
-costs can be read back in Supabase, and build/run the Expo app against this
-branch — then start phase 1 step 1.**
+done, criterion (a) closed in code and the live-run harness written; 2 of the 4
+acceptance criteria are still open (see the last log entry). Next action: run
+`scripts/phase0-live-run.ts` through Actions so the run exists in Supabase, read
+the evidence back, then build/run the Expo app against this branch — then start
+phase 1 step 1.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -146,3 +147,23 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   row still needs a real run, which is criterion (b). Next action: produce one
   real run against Supabase, then build/run the Expo app against this branch —
   then start Phase 1 step 1.
+- 2026-12-02 — money state is approval-only. `Tool` gained an optional
+  `requiresApproval` flag, and `createToolRegistry()` now demands an approval for
+  it exactly as it does for `spend` and `external_send`, naming the tool and its
+  risk in the refusal. `relay.create_payment_intent` and `relay.record_payment`
+  set it, so the model can no longer record money state on its own decision while
+  their risk class stays `write` (which is what `tool_calls.risk` stores). Two new
+  tests: both tools are refused without an approval, an approval naming the other
+  payment tool is not a pass, both run with their own approval, the refusal is
+  logged with risk `write`, and an ordinary write tool still runs unapproved.
+  Suite: 174 passed, 0 failed.
+- 2026-12-02 — live-run harness written. `scripts/phase0-live-run.ts` creates one
+  `runs` row in the live database, drives five calls through the real
+  `createToolRegistry()` with `toolCallLogger` as the sink, writes one `steps` row
+  per call plus a closing note, and closes the run. It refuses to exit green
+  unless five `tool_calls` rows and six `steps` exist, the two money-state calls
+  and `send_email` are refused by the approval gate, and the run is `done`; it
+  writes the readback to `docs/phase0-run-evidence.json`. It calls no model and
+  moves no money. Next action: land it, apply the three Phase 0 migrations with
+  `supabase db push` and run the harness through Actions, then read the evidence
+  back.

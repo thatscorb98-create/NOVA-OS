@@ -22,10 +22,12 @@ functions under `supabase/functions/`.
 
 ## Cloud job handlers (25)
 
-`Class` is the risk class the roadmap defines (read / write / external_send / spend),
-assigned provisionally for Phase 0 review — it describes what the handler does today,
-not a gate that exists. `Idempotency` is what the code actually uses; "not observed"
-means no key was found and it is not proven safe to retry.
+`Class` is the risk class the roadmap defines (read / write / external_send / spend) and
+now drives the registry's approval gate: every `spend` and `external_send` kind is
+approval-only, and so are `relay.create_payment_intent` and `relay.record_payment`,
+which stay `write` but declare `requiresApproval` because recording money state is
+the owner's decision, not the model's. `Idempotency` is what the code actually uses;
+"not observed" means no key was found and it is not proven safe to retry.
 
 | Kind | What it does | Class | Idempotency |
 | --- | --- | --- | --- |

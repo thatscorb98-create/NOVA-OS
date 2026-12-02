@@ -222,6 +222,77 @@ Deno.test('spend and external_send handler tools need an approval for that exact
   assert(calls.length === 1, 'the send handler ran once, only with approval');
 });
 
+Deno.test('the two money-state tools are approval-only even though they are writes', async () => {
+  const log = fakeRunLog();
+  const { handlers, calls } = fakeHandlers();
+  const registry = registryWith(handlers);
+  const runCtx = loggedToolContext(log.writer, { ownerId: 'owner-1', runId: 'run-6' });
+
+  const cases: [string, Record<string, unknown>][] = [
+    ['relay_create_payment_intent', { quoteId: 'quote-12345678' }],
+    ['relay_record_payment', { intentId: 'intent-12345678', status: 'pending' }],
+  ];
+
+  for (const [tool, input] of cases) {
+    const refused = await registry.run(tool, input, runCtx);
+    assert(
+      !refused.ok && (refused.error ?? '').includes('approval required'),
+      `${tool} must be approval-only: ${refused.error}`,
+    );
+  }
+  assert(calls.length === 0, 'neither money-state handler ran without an approval');
+
+  // An approval for the other payment tool is not a pass for this one.
+  const wrong = await registry.run(
+    'relay_record_payment',
+    { intentId: 'intent-12345678', status: 'pending' },
+    loggedToolContext(log.writer, {
+      ownerId: 'owner-1',
+      runId: 'run-6',
+      approval: { id: 'approval-1', tool: 'relay_create_payment_intent' },
+    }),
+  );
+  assert(!wrong.ok, 'an approval naming the other payment tool is refused');
+  assert(calls.length === 0, 'still nothing ran');
+
+  for (const [tool, input] of cases) {
+    const approved = await registry.run(
+      tool,
+      input,
+      loggedToolContext(log.writer, {
+        ownerId: 'owner-1',
+        runId: 'run-6',
+        approval: { id: 'approval-2', tool },
+      }),
+    );
+    assert(approved.ok, `${tool} runs with its own approval: ${approved.error}`);
+  }
+  assert(calls.length === 2, 'both handlers ran once, only with their own approvals');
+
+  assert(log.rows.length === 5, `every call is logged, got ${log.rows.length}`);
+  assert(log.rows[0].risk === 'write' && log.rows[0].ok === false, 'the refusal is logged with its real risk class');
+  assert(
+    String((log.rows[0].output as { error: string }).error).includes('approval required'),
+    'the row says why it was refused',
+  );
+});
+
+Deno.test('only the money-state tools are approval-only, and ordinary writes still run', async () => {
+  const flagged = HANDLER_TOOL_SPECS.filter((spec) => spec.requiresApproval === true)
+    .map((spec) => spec.kind)
+    .sort();
+  assert(
+    JSON.stringify(flagged) === JSON.stringify(['relay.create_payment_intent', 'relay.record_payment']),
+    `only the two money-state tools carry the flag, got ${flagged.join(',')}`,
+  );
+
+  const { handlers, calls } = fakeHandlers();
+  const registry = registryWith(handlers);
+  const result = await registry.run('nova_orchestrate', {}, ctx());
+  assert(result.ok, `an ordinary write tool still runs unapproved: ${result.error}`);
+  assert(calls.length === 1, 'the orchestrator handler ran');
+});
+
 Deno.test('a card number in a handler input is refused before the approval gate', async () => {
   const log = fakeRunLog();
   const { handlers, calls } = fakeHandlers();

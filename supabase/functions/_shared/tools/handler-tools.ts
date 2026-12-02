@@ -30,6 +30,8 @@ export interface HandlerToolSpec {
   kind: string;
   risk: Risk;
   idempotent: boolean;
+  /** Approval-only even though the risk class is `write`. */
+  requiresApproval?: boolean;
   description: string;
   inputSchema: JsonSchema;
   /** The core tool that already exposes this capability, if there is one. */
@@ -256,8 +258,11 @@ export const HANDLER_TOOL_SPECS: readonly HandlerToolSpec[] = [
     kind: 'relay.create_payment_intent',
     risk: 'write',
     idempotent: false,
+    // Not a spend and not an external send, but money state is never recorded on
+    // the model's own decision.
+    requiresApproval: true,
     description:
-      'Record the amount owed for an accepted quote so it can be collected later. Needs quoteId; it refuses a quote that is not accepted and never charges anything itself.',
+      'Record the amount owed for an accepted quote so it can be collected later. Needs quoteId and an owner approval for this exact call. It refuses a quote that is not accepted and never charges anything itself.',
     inputSchema: {
       type: 'object',
       properties: { quoteId: QUOTE_ID },
@@ -269,8 +274,11 @@ export const HANDLER_TOOL_SPECS: readonly HandlerToolSpec[] = [
     kind: 'relay.record_payment',
     risk: 'write',
     idempotent: false,
+    // Same reason as create_payment_intent: recording money state is a decision
+    // the owner makes, not one the model makes.
+    requiresApproval: true,
     description:
-      'Record a provider-reported payment status against one payment intent. Needs intentId and a status of pending, succeeded, failed or cancelled; a succeeded status also needs the provider reference, so a payment that never happened cannot be stored as one.',
+      'Record a provider-reported payment status against one payment intent. Needs intentId, a status of pending, succeeded, failed or cancelled, and an owner approval for this exact call; a succeeded status also needs the provider reference, so a payment that never happened cannot be stored as one.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -518,6 +526,7 @@ function handlerTool(spec: HandlerToolSpec, deps: HandlerToolDeps): Tool {
     inputSchema: spec.inputSchema,
     risk: spec.risk,
     idempotent: spec.idempotent,
+    requiresApproval: spec.requiresApproval === true,
     run: async (input, ctx): Promise<ToolResult> => {
       const handler = deps.handlers[spec.kind];
       if (typeof handler !== 'function') {
