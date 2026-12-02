@@ -1,0 +1,32 @@
+name: phase0 bookmark land
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+      - name: Apply the bookmark patch
+        run: |
+          set -euo pipefail
+          cat .land3/bookmark.patch.b64.* | base64 -d > /tmp/bookmark.patch
+          git apply --check /tmp/bookmark.patch
+          git apply /tmp/bookmark.patch
+          grep -q "3003338a-87ca-4566-8f97-f91a2f644a8a" docs/super-agent-bookmark.md
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land3 .github/workflows/phase0-bookmark-land.yml
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add -A
+          git commit -m "Phase 0: bookmark records the live run and the save_note fix"
+          git push origin HEAD:nova/phase1-2
