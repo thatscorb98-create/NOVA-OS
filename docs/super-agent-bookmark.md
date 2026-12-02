@@ -317,7 +317,12 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   five model calls after the plan instead of roughly two and a half turns.
   `at_step` in the plan `note` row is that step count, not the row index.
   `handler_tools_test.ts` now pins the production registry at 29, and
-  `docs/tool-inventory.md` says 29 too. Tests: `planning_test.ts` proves three
-  reads run and the fourth is refused, the re-read lands on the fifth step, an
-  unplanned run stops after three actions, and the prompt states the number the
-  loop enforces. Next action: step 5, context management.
+  `docs/tool-inventory.md` says 29 too. A resumed run also counts the steps it
+  already took (the `assistant` messages in the conversation it loaded), the
+  step an approval interrupted included, and the loop increments once per turn
+  it starts from there, so a resume does not earn extra unplanned steps. Tests:
+  `planning_test.ts` proves three reads run and the fourth is refused, the
+  re-read lands on the fifth step, an unplanned run stops after three actions, a
+  resumed run is refused on its fourth step counted from its stored ones, and the
+  prompt states the number the loop enforces. Suite: 225 passed, 0 failed;
+  `deno check` clean. Next action: step 5, context management.

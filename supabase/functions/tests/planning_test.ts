@@ -5,6 +5,7 @@ import {
   type AgentModelOutcome,
   type AgentModelRequest,
   type AgentRun,
+  type ApprovalRecord,
 } from '../_shared/agent/loop.ts';
 import {
   MAX_PLAN_LINES,
@@ -97,6 +98,7 @@ function harness(options: {
   tools?: Tool[];
   saved?: { messages: AgentMessage[]; nextIdx: number } | null;
   resume?: { approvalId: string };
+  approval?: ApprovalRecord;
   run?: Partial<AgentRun>;
 } = { replies: [] }) {
   const replies = [...options.replies];
@@ -123,7 +125,7 @@ function harness(options: {
         throw new Error('the planning tests do not pause');
       },
       async load() {
-        return null;
+        return options.approval ?? null;
       },
     },
     context: {
@@ -438,6 +440,56 @@ Deno.test('a paused run resumes with the plan it stored, not a fresh demand for 
     'the stored plan is recoverable from exactly the messages the loop loads',
   );
   assert(executed.length === 0, 'nothing is run just by recovering');
+});
+
+Deno.test('a resumed run counts the steps it already took, the interrupted one included', async () => {
+  const { tool: page, executed } = recordingTool('read_page');
+  const ok = JSON.stringify({ ok: true, output: { ran: 'read_page' }, error: null });
+
+  // Two steps are stored, and the second one is the turn the approval
+  // interrupted: it still counts, so the turn that finishes it here is the
+  // run's third step and the plan becomes due on the fourth.
+  const saved: { messages: AgentMessage[]; nextIdx: number } = {
+    messages: [
+      { role: 'user', content: 'Research three prospects.' },
+      { role: 'assistant', content: 'Step one.' },
+      { role: 'tool', content: ok, toolCallId: 'call-1' },
+      { role: 'assistant', content: 'Step two: sending the email.' },
+    ],
+    nextIdx: 4,
+  };
+
+  const h = harness({
+    tools: [page, writePlanTool()],
+    replies: [
+      callReply('read_page', {}, 'call-3'),
+      callReply('read_page', {}, 'call-4'),
+      callReply(PLAN_TOOL, { plan: 'Read the page.\nReport what it says.' }, 'call-5'),
+      textReply('Done.'),
+    ],
+    run: { steps: 4 },
+    saved,
+    resume: { approvalId: 'approval-1' },
+    approval: {
+      approvalId: 'approval-1',
+      status: 'approved',
+      call: { id: 'call-2b', name: 'read_page', input: {} },
+      risk: 'read',
+      editedInput: null,
+    },
+  });
+
+  const result = await runAgentLoop({ run: h.run, deps: h.deps, resume: { approvalId: 'approval-1' } });
+
+  assert(result.status === 'done', 'the run finishes after writing the plan');
+  assert(
+    executed.length === 2,
+    `the approved call and the one step it left ran, got ${executed.length}`,
+  );
+  assert(
+    h.rows.filter((row) => row.content.error === 'plan_required').length === 1,
+    'the run was refused at its fourth step, not its third',
+  );
 });
 
 Deno.test('a registry without the scratchpad is not enforced', async () => {

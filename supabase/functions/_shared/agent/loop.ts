@@ -510,10 +510,11 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
     messages.push({ role: 'user', content: input.run.goal });
   }
 
-  // One `assistant` message per completed step, stored with the conversation,
+  // One `assistant` message per step that started, stored with the conversation,
   // so a resumed run counts the steps it already took instead of starting from
-  // zero and earning another three. A turn interrupted by an approval was
-  // saved with its message, so a resume counts that turn as it stands.
+  // zero and earning another three. The step a pause interrupted was one of
+  // them — its model call happened — and its remaining call finishes above; the
+  // loop's next turn is a step of its own and is counted at the end of it.
   planSteps = messages.filter((message) => message.role === 'assistant').length;
 
   // A resumed run recovers the plan from the conversation it stored, so it is
