@@ -41,10 +41,19 @@
  * a `note` step and recovered from the stored conversation on a resume.
  * Enforcement only applies when the registry carries `write_plan`.
  *
+ * Context management (step 5): the last few steps stay in full and older ones
+ * are replaced by a deterministic summary, which is also recorded as a `note`
+ * step; a tool result too large to inline is stored under a reference id and
+ * read back in windows through `read_stored_output`; and every model call names
+ * its tier, so routine steps go to the cheapest model while planning and a run
+ * that is writing its deliverable are escalated.
+ *
  * What this deliberately does not do yet, so nothing here overstates it:
  *
- *   * context compaction (step 5) — the whole conversation is stored for a
- *     resume, not summarised;
+ *   * a Supabase adapter for the conversation and output stores — both are
+ *     ports here and land with the worker wiring;
+ *   * model-written summaries: compaction is deterministic and free, so it can
+ *     only restate what the messages say;
  *   * a real model transport and tool-calling adapter (no `NIM_API_KEY` exists
  *     in this environment, and the adapter belongs with the gateway wiring);
  *   * the Expo approval cards that decide a pause, and the edge function that
@@ -61,6 +70,15 @@ import { DEFAULT_COST_LIMITS, guardModelCall } from '../tools/cost_guard.ts';
 import type { CostLimits, CostStore, RunUsage, StopReason } from '../tools/cost_guard.ts';
 import type { ToolRegistry } from '../tools/registry.ts';
 import { buildSystemPrompt, type CompanySnapshot } from './prompt.ts';
+import {
+  compactMessages,
+  inlineToolResult,
+  storedOutputNote,
+  tierForStep,
+  unstoredOutputNote,
+  type ModelTier,
+  type ToolOutputStore,
+} from './context.ts';
 import {
   isPlanCall,
   PLAN_AFTER_STEPS,
@@ -94,6 +112,8 @@ export interface AgentMessage {
   role: 'user' | 'assistant' | 'tool';
   content: string;
   toolCallId?: string;
+  /** Set on a tool result; a context summary names the tool that produced it. */
+  toolName?: string;
 }
 
 /** A tool call the model asked for. `input` is validated by the registry. */
@@ -117,6 +137,11 @@ export interface AgentModelRequest {
   system: string;
   messages: readonly AgentMessage[];
   tools: ModelToolDefinition[];
+  /**
+   * Which model class this step needs. The adapter maps it to a model id: the
+   * cheapest one for `routine`, the stronger one for `escalated`.
+   */
+  tier: ModelTier;
 }
 
 /**
@@ -202,6 +227,12 @@ export interface AgentDeps {
   approvals: ApprovalPort;
   /** Stores the conversation so a paused run can resume where it stopped. */
   context: RunContextPort;
+  /**
+   * Stores a tool output too large to inline, so the model can re-fetch it by
+   * reference id. Optional: without it the result is still capped and says the
+   * rest was not kept.
+   */
+  outputs?: ToolOutputStore;
   /** Where `tool_calls` rows come from. The loop only forwards it. */
   toolLog?: (record: ToolCallRecord) => void | Promise<void>;
 }
@@ -218,6 +249,11 @@ export interface RunAgentInput {
    * than inventing offers, prices or pipeline counts.
    */
   company?: CompanySnapshot | null;
+  /**
+   * The run is producing written text (a draft, report or outreach), so its
+   * steps are escalated; without it every step after planning is routine.
+   */
+  writing?: boolean;
   /**
    * Resume a run that paused on this approval instead of starting a step. The
    * stored conversation is loaded, the owner's decision is applied, and the
@@ -307,20 +343,6 @@ export interface RunContextPort {
 // The loop
 // ---------------------------------------------------------------------------
 
-/** A tool result is re-sent to the model; one call must not flood the context. */
-const MAX_TOOL_RESULT_CHARS = 4000;
-
-function renderToolResult(result: ToolResult): string {
-  const text =
-    JSON.stringify({ ok: result.ok, output: result.output ?? null, error: result.error ?? null }) ??
-    '{"ok":false}';
-
-  if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
-
-  const kept = MAX_TOOL_RESULT_CHARS;
-  return `${text.slice(0, kept)}… [truncated ${text.length - kept} characters]`;
-}
-
 /**
  * Runs one agent until it finishes, fails or is stopped.
  *
@@ -358,6 +380,41 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
     }),
   });
   const messages: AgentMessage[] = [];
+  const outputs = deps.outputs;
+
+  /**
+   * Re-sends one tool result to the model. A result over the inline cap is
+   * stored under a reference id; when no store is wired the message says so
+   * rather than pretending the rest is still reachable.
+   */
+  const appendToolResult = async (call: AgentToolCall, result: ToolResult): Promise<void> => {
+    const inline = inlineToolResult(result);
+    let content = inline.content;
+
+    if (inline.oversized) {
+      if (!outputs) {
+        content = `${content}\n${unstoredOutputNote(inline.full.length)}`;
+      } else {
+        try {
+          const { ref } = await outputs.save({
+            runId,
+            ownerId,
+            callId: call.id,
+            tool: call.name,
+            text: inline.full,
+          });
+          content = `${content}\n${storedOutputNote(ref, inline.full.length)}`;
+        } catch (error) {
+          content = `${content}\n${unstoredOutputNote(
+            inline.full.length,
+            error instanceof Error ? error.message : String(error),
+          )}`;
+        }
+      }
+    }
+
+    messages.push({ role: 'tool', content, toolCallId: call.id, toolName: call.name });
+  };
 
   let steps = input.run.steps;
   let tokensIn = input.run.tokensIn;
@@ -388,6 +445,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
       runId,
       maxOutputChars: input.maxOutputChars,
       recordToolCall: deps.toolLog,
+      readStoredOutput: outputs ? (ref) => outputs.read({ runId, ownerId, ref }) : undefined,
       approval,
     });
 
@@ -432,7 +490,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
       }
     }
 
-    messages.push({ role: 'tool', content: renderToolResult(result), toolCallId: call.id });
+    await appendToolResult(call, result);
   };
 
   if (input.resume) {
@@ -490,11 +548,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
       });
       steps += 1;
 
-      messages.push({
-        role: 'tool',
-        content: renderToolResult(rejected),
-        toolCallId: approval.call.id,
-      });
+      await appendToolResult(approval.call, rejected);
     } else {
       // `edited` runs the owner's input; `approved` runs the model's own, and
       // both carry the approval so the registry's gate can see this exact call
@@ -554,10 +608,20 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
 
     // 2. Planning: a plan due for its re-read is shown again before the model
     //    answers, so the run compares it with what it has actually found.
-    if (hasPlanTool && plan !== null && planSteps - plan.readAtStep >= PLAN_REREAD_EVERY) {
+    const reviewDue =
+      hasPlanTool && plan !== null && planSteps - plan.readAtStep >= PLAN_REREAD_EVERY;
+
+    if (reviewDue && plan !== null) {
       messages.push({ role: 'user', content: planReviewMessage(plan, planSteps) });
       plan = { ...plan, readAtStep: planSteps };
     }
+
+    // The tier for this step. Planning and re-planning are escalated, and so is
+    // a run that is writing a deliverable; executing an existing plan is not.
+    const tier = tierForStep({
+      planning: hasPlanTool && (plan === null || reviewDue),
+      writing: input.writing === true,
+    });
 
     // 3. The guard: run caps first, then today's spend.
     const usage: RunUsage = {
@@ -572,6 +636,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
       system,
       messages: [...messages],
       tools: deps.registry.definitions(),
+      tier,
     };
 
     const guard = await guardModelCall({
@@ -645,7 +710,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
       ownerId,
       idx: steps,
       kind: 'model',
-      content: { text: reply.text, tools: reply.toolCalls.map((call) => call.name) },
+      content: { text: reply.text, tools: reply.toolCalls.map((call) => call.name), tier },
     });
     steps += 1;
 
@@ -684,7 +749,7 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
         });
         steps += 1;
 
-        messages.push({ role: 'tool', content: renderToolResult(refused), toolCallId: call.id });
+        await appendToolResult(call, refused);
         refusedForPlan += 1;
         continue;
       }
@@ -729,5 +794,30 @@ export async function runAgentLoop(input: RunAgentInput): Promise<LoopOutcome> {
 
     // The turn is done, whatever it called: that was one step of work.
     planSteps += 1;
+
+    // 6. Context: keep the last few steps in full and summarise the rest. The
+    //    summary is recorded as a note step, so the scratchpad holds it too,
+    //    and it carries the plan so a resumed run does not lose it.
+    const compacted = compactMessages(messages, {
+      plan: hasPlanTool ? plan?.text ?? null : null,
+    });
+
+    if (compacted.compacted) {
+      messages.splice(0, messages.length, ...compacted.messages);
+
+      await deps.steps.logStep({
+        runId,
+        ownerId,
+        idx: steps,
+        kind: 'note',
+        content: {
+          context_summary: compacted.summary,
+          dropped_steps: compacted.droppedSteps,
+          kept_steps: compacted.keptSteps,
+          at_step: planSteps,
+        },
+      });
+      steps += 1;
+    }
   }
 }

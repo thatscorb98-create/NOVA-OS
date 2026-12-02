@@ -1,13 +1,13 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 4 of
-7 done (planning behaviour). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
+**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 5 of
+7 done (context management). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
 app run on a device) is recorded as blocked, not met: no device or emulator
 exists in this environment, and building, bundling and typechecking the app is
-the most that could be shown here. Next action: phase 1 step 5, context
-management — keep full detail for the last steps, summarise older ones into the
-scratchpad, store big tool outputs behind a reference id, and use the cheapest
-model for routine steps.**
+the most that could be shown here. Next action: phase 1 step 6, the Expo app
+changes — goal input with a budget cap, the live run view, approval cards with
+Approve / Edit / Reject, the Stop button wired to the kill switch, and realtime
+subscriptions to runs and approvals.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -31,8 +31,8 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers the 28 Phase 0 tools — 29 with Phase 1's `write_plan` — and the registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
-| 1 | The Single Agent Loop | in progress — step 4 of 7 (planning behaviour) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/agent/planning.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/_shared/tools/wiring.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts`; `supabase/functions/tests/planning_test.ts` |
+| 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers the 28 Phase 0 tools — 30 with Phase 1's `write_plan` and `read_stored_output` — and the registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
+| 1 | The Single Agent Loop | in progress — step 5 of 7 (context management) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/agent/planning.ts`; `supabase/functions/_shared/agent/context.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/_shared/tools/wiring.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts`; `supabase/functions/tests/planning_test.ts`; `supabase/functions/tests/context_test.ts` |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
 | 4 | The Company-Running Layer | not started | — |
@@ -326,3 +326,28 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   resumed run is refused on its fourth step counted from its stored ones, and the
   prompt states the number the loop enforces. Suite: 225 passed, 0 failed;
   `deno check` clean. Next action: step 5, context management.
+
+- 2026-12-02 — Phase 1 step 5 done: context management. A new
+  `_shared/agent/context.ts` keeps the last four steps in full and replaces
+  older ones with one deterministic summary (no model call, so it costs
+  nothing and cannot invent a step): each dropped step and its tool outcome is
+  listed, any stored-output reference id is carried, the summary is sent as
+  context and recorded as a `note` step, and it says how many steps were
+  summarised. A plan the run still follows is carried inside a fenced block and
+  `recoverPlan()` reads it back, so a resumed run whose `write_plan` result was
+  summarised away still has its plan. A tool result over 1,200 characters is
+  stored through the new `ToolOutputStore` port under a stable `out_<hash>` id
+  and the model is told the id plus how to re-fetch it; the new
+  `read_stored_output` tool reads it back in 4,000-character windows with
+  `next_offset`, so a huge result never floods the context twice. Without a
+  store the message says the rest was not kept rather than implying it is
+  reachable. Every model call now carries a `tier`: routine steps use the
+  cheapest model; planning, a plan review and a run started with `writing: true`
+  are escalated, and each model step row records the tier it used. The
+  production registry gains `read_stored_output` (30 tools). 17 new tests in
+  `context_test.ts`; suite 242 passed, 0 failed; `deno check` clean. Limits:
+  neither store has a Supabase adapter yet (both are ports, landing with the
+  worker wiring), summaries are deterministic rather than model-written, and
+  the registry's own output cap still bounds what a tool can return before the
+  loop's inline cap applies. No live model call was possible (no `NIM_API_KEY`).
+  Next action: step 6, the Expo app changes.

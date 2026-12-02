@@ -17,9 +17,10 @@
  *
  * The scratchpad lives in the run itself: `write_plan` validates and returns
  * the plan, the loop records it as a `note` step and keeps it in memory, and a
- * resumed run recovers it from the stored conversation. There is no second
- * database and no provider call here — this module is pure, except for reading
- * messages the loop already has.
+ * resumed run recovers it from the stored conversation — including from a
+ * context summary, where the loop carries the plan in a fenced block so
+ * compaction cannot lose it. There is no second database and no provider call
+ * here — this module is pure, except for reading messages the loop already has.
  */
 
 import type { AgentMessage, AgentToolCall } from './loop.ts';
@@ -42,6 +43,14 @@ export const PLAN_MAX_NUDGES = 2;
 
 export const MAX_PLAN_CHARS = 1200;
 export const MAX_PLAN_LINES = 12;
+
+/**
+ * Marks the plan a context summary carries, so it survives compaction. The
+ * fences keep it apart from the summary's own prose.
+ */
+export const PLAN_SUMMARY_MARKER = 'PLAN (still current, from the scratchpad):';
+export const PLAN_SUMMARY_START = '<<<PLAN';
+export const PLAN_SUMMARY_END = 'PLAN>>>';
 
 /** A plan the loop is holding for the current run. */
 export interface RunPlan {
@@ -72,18 +81,36 @@ export function planFromToolOutput(output: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/** The plan inside a context summary, or null when the message has none. */
+export function planFromSummary(content: string): string | null {
+  const start = content.indexOf(PLAN_SUMMARY_START);
+  if (start < 0) return null;
+  const end = content.indexOf(PLAN_SUMMARY_END, start);
+  if (end < 0) return null;
+  const text = content.slice(start + PLAN_SUMMARY_START.length, end).trim();
+  return text.length > 0 ? text : null;
+}
+
 /**
  * Recovers the last plan a paused run wrote, from the conversation it stored.
  *
  * The tool result is the record: `write_plan` returns the plan it accepted, and
- * the loop saves the whole conversation before it pauses. The timestamps are not
- * recoverable that way, so a resumed run treats the plan as written at the step
- * it resumed on — conservative, and never a plan it did not have.
+ * the loop saves the whole conversation before it pauses. Context compaction
+ * may have summarised that message away, so the fenced plan in a summary is
+ * read too; a later plan in the conversation still wins, because messages are
+ * read in order. The timestamps are not recoverable that way, so a resumed run
+ * treats the plan as written at the step it resumed on — conservative, and
+ * never a plan it did not have.
  */
 export function recoverPlan(messages: readonly Pick<AgentMessage, 'role' | 'content'>[]): string | null {
   let found: string | null = null;
 
   for (const message of messages) {
+    if (message.role === 'user') {
+      const summarised = planFromSummary(message.content);
+      if (summarised) found = summarised;
+      continue;
+    }
     if (message.role !== 'tool') continue;
     let parsed: unknown;
     try {

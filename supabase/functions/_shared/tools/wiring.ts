@@ -1,3 +1,4 @@
+import { readStoredOutputTool } from '../agent/context.ts';
 import { writePlanTool } from '../agent/planning.ts';
 import { HANDLERS } from '../jobs.ts';
 import { adminClient } from '../supabase.ts';
@@ -36,6 +37,11 @@ export function agentToolRegistry(admin: SupabaseClient = adminClient()): ToolRe
   // validated, risk-classed and logged like every other call; the loop holds the
   // plan it returns and re-reads it every five steps.
   registry.register(writePlanTool());
+
+  // Phase 1 step 5's re-fetch path: a tool output too large to inline is stored
+  // under a reference id, and this is the only way the model can read it back.
+  // Without an output store it refuses honestly instead of inventing content.
+  registry.register(readStoredOutputTool());
 
   // The worker's 25 job handlers, so work that used to be reachable only by
   // queueing a job is now callable — and logged — through the registry.

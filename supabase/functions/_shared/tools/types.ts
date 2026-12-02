@@ -69,6 +69,12 @@ export interface ToolContext {
   maxOutputChars?: number;
   /** The run this call belongs to; logging happens when this and `recordToolCall` are set. */
   runId?: string;
+  /**
+   * Reads a stored tool output by its reference id. Set by the agent loop when
+   * it has an output store, so `read_stored_output` can re-fetch a result too
+   * large to inline. Absent means nothing was stored for this run.
+   */
+  readStoredOutput?: (ref: string) => Promise<string | null>;
   /** Where every call is logged. Set by `loggedToolContext()`; the registry awaits it. */
   recordToolCall?: (record: ToolCallRecord) => void | Promise<void>;
   log?: (level: 'debug' | 'info' | 'warn' | 'error', message: string, data?: Record<string, unknown>) => void | Promise<void>;
