@@ -1,0 +1,26 @@
+diff --git a/supabase/functions/_shared/tools/wiring.ts b/supabase/functions/_shared/tools/wiring.ts
+index d91f0db..69eb83f 100644
+--- a/supabase/functions/_shared/tools/wiring.ts
++++ b/supabase/functions/_shared/tools/wiring.ts
+@@ -6,0 +7 @@ import { createCoreTools } from './core.ts';
++import { toolCallLogger, type ToolCallWriter } from './logging.ts';
+@@ -7,0 +9 @@ import { createToolRegistry, type ToolRegistry } from './registry.ts';
++import type { Approval, ToolContext } from './types.ts';
+@@ -29,0 +32,17 @@ export function coreToolRegistry(admin: SupabaseClient = adminClient()): ToolReg
++
++/**
++ * A tool context whose every call is written to `tool_calls`. Phase 1's loop
++ * builds one per run; until then this is how a caller opts into the run log.
++ */
++export function coreToolContext(
++  admin: SupabaseClient = adminClient(),
++  base: {
++    ownerId: string;
++    runId: string;
++    approval?: Approval;
++    maxOutputChars?: number;
++    log?: ToolContext['log'];
++  },
++): ToolContext {
++  return { ...base, recordToolCall: toolCallLogger(admin as unknown as ToolCallWriter) };
++}
