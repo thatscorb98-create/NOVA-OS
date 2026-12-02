@@ -1,13 +1,13 @@
 # Super-agent roadmap bookmark
 
-**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 3 of
-7 done (system prompt structure). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
+**Cursor: Phase 1 of 6 — The Single Agent Loop. Status: in progress — step 4 of
+7 done (planning behaviour). Phase 0's criteria 1–3 are met; criterion 4 (the Expo
 app run on a device) is recorded as blocked, not met: no device or emulator
 exists in this environment, and building, bundling and typechecking the app is
-the most that could be shown here. Next action: phase 1 step 4, planning
-behaviour — for a goal with more than three steps the first action writes a
-short plan, and the plan is re-read every five steps and updated when reality
-changes.**
+the most that could be shown here. Next action: phase 1 step 5, context
+management — keep full detail for the last steps, summarise older ones into the
+scratchpad, store big tool outputs behind a reference id, and use the cheapest
+model for routine steps.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -32,7 +32,7 @@ stopped.
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
 | 0 | Foundation | criteria 1–3 met; criterion 4 blocked — no device or emulator exists here, so the app was built, bundled and typechecked but never run | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
-| 1 | The Single Agent Loop | in progress — step 3 of 7 (system prompt structure) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts` |
+| 1 | The Single Agent Loop | in progress — step 4 of 7 (planning behaviour) | `supabase/functions/_shared/agent/loop.ts`; `supabase/functions/_shared/agent/prompt.ts`; `supabase/functions/_shared/agent/planning.ts`; `supabase/functions/_shared/tools/registry.ts`; `supabase/functions/_shared/tools/wiring.ts`; `supabase/functions/tests/agent_loop_test.ts`; `supabase/functions/tests/approval_gate_test.ts`; `supabase/functions/tests/system_prompt_test.ts`; `supabase/functions/tests/planning_test.ts` |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
 | 4 | The Company-Running Layer | not started | — |
@@ -282,3 +282,25 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   planning, compaction, a real model adapter (no `NIM_API_KEY`) and the
   repeated-action detector remain later steps. Next action: step 4, planning
   behaviour.
+
+- 2026-12-02 — Phase 1 step 4 done: planning behaviour. A new scratchpad tool,
+  `write_plan` (`_shared/agent/planning.ts`, risk `write`, registered in
+  `agentToolRegistry()`), validates a plan of at most twelve lines and returns it;
+  the loop holds the plan, records it as a `note` step and re-reads it from the
+  stored conversation after a resume. The loop enforces the roadmap's rule: once a
+  run has taken three steps with no plan, every call except `write_plan` is
+  refused — the call does not run, its `tool` row is logged as `plan_required` and
+  the model gets that refusal as the tool result; two ignored requests stop the
+  run with `stopReason: 'plan_required'` instead of running unplanned. A plan is
+  shown to the model again every five steps with a written review message, a
+  replacement keeps its revision count (`replaced`, `revisions` in the note row),
+  and the prompt gains the planning rule only when the registry carries the tool,
+  so a run without it is not enforced. 13 new offline tests in
+  `planning_test.ts`; suite 224 passed, 0 failed; `deno check` clean. Limit,
+  stated plainly: the threshold counts the loop's step rows (a model row and a
+  tool row are each a step), so enforcement starts on the third row, not after
+  three completed actions; the "more than three steps" judgement is still the
+  model's before that point. Not done: context compaction and summary storage
+  (step 5), a real model adapter (no `NIM_API_KEY`), and a scratchpad row of its
+  own — the plan lives in the run log and the conversation. Next action: step 5,
+  context management.

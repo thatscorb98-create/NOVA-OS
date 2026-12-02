@@ -1,3 +1,4 @@
+import { writePlanTool } from '../agent/planning.ts';
 import { HANDLERS } from '../jobs.ts';
 import { adminClient } from '../supabase.ts';
 import { searchBusinesses } from '../providers/search.ts';
@@ -30,6 +31,11 @@ export function agentToolRegistry(admin: SupabaseClient = adminClient()): ToolRe
   });
 
   for (const tool of tools) registry.register(tool);
+
+  // The run's scratchpad (phase 1 step 4). It is a real tool so the plan is
+  // validated, risk-classed and logged like every other call; the loop holds the
+  // plan it returns and re-reads it every five steps.
+  registry.register(writePlanTool());
 
   // The worker's 25 job handlers, so work that used to be reachable only by
   // queueing a job is now callable — and logged — through the registry.

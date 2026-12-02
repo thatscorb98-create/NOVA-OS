@@ -24,6 +24,7 @@
 
 import { rulesPrompt } from '../tools/rules.ts';
 import type { Risk } from '../tools/types.ts';
+import { PLAN_TOOL, planningGuidance } from './planning.ts';
 
 export type PromptSectionId = 'identity' | 'rules' | 'company' | 'tools' | 'output';
 
@@ -199,6 +200,10 @@ function renderToolGuidance(tools: readonly PromptTool[]): string {
         : `risk ${tool.risk ?? 'read'}; runs without approval`;
       lines.push(`- ${tool.name} (${gate}) — ${tool.description}`);
     }
+  }
+
+  if (tools.some((tool) => tool.name === PLAN_TOOL)) {
+    lines.push(planningGuidance());
   }
 
   lines.push(
