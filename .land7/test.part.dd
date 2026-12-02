@@ -1,0 +1,82 @@
+Deno.test('a missing key fails the run honestly instead of pretending it worked', async () => {
+  const h = harness({
+    replies: [{ ok: false, reason: 'no_key', detail: 'No NIM_API_KEY is set, so no model was called.' }],
+  });
+
+  const result = await runAgentLoop({ run: h.base, deps: h.deps });
+
+  assert(result.status === 'failed', 'the run failed');
+  assert(result.detail?.includes('NIM_API_KEY') === true, 'the reason names the missing key');
+  assert(h.stops.length === 0, 'a missing key is not a cap stop');
+  assert(h.finished.length === 1 && h.finished[0].status === 'failed', 'the run is closed as failed');
+  assert(h.rows.length === 1 && h.rows[0].kind === 'note', 'the refusal is a note step');
+});
+
+// ---------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------
+
+Deno.test('a tool call runs through the registry and its result rejoins the context', async () => {
+  const h = harness({
+    replies: [toolReply('echo_value', { value: 'prospect-42' }, 'checking the value'), textReply('All done.')],
+    tools: [echoTool()],
+  });
+
+  const result = await runAgentLoop({ run: h.base, deps: h.deps });
+
+  assert(result.status === 'done', 'the run finishes after the tool result');
+  assert(h.modelCalls.length === 2, 'the model is called again with the result');
+
+  const second = h.modelCalls[1];
+  assert(second.messages.length === 3, 'goal, assistant text and the tool result are in context');
+  assert(second.messages[2].role === 'tool', 'the last message is the tool result');
+  assert(second.messages[2].content.includes('prospect-42'), 'the tool output is visible to the model');
+  assert(second.messages[2].toolCallId === 'call-1', 'the result is tied to its call');
+
+  assert(h.rows.map((row) => row.kind).join(',') === 'model,tool,model', 'steps are model, tool, model');
+  assert(result.steps === 3, 'three step rows are counted');
+  assert(h.toolRecords.length === 1, 'one tool_calls row was handed to the sink');
+  assert(h.toolRecords[0].ok && h.toolRecords[0].tool === 'echo_value', 'the call is logged as ok');
+  assert(h.toolRecords[0].risk === 'read', 'the risk class is logged');
+});
+
+Deno.test('an unapproved spend tool is refused by the registry and cannot run', async () => {
+  let ran = 0;
+  const spendTool = echoTool({
+    name: 'buy_thing',
+    description: 'Spend money, for loop tests only.',
+    risk: 'spend',
+    run: async () => {
+      ran += 1;
+      return { ok: true, output: { bought: true } };
+    },
+  });
+
+  const h = harness({
+    replies: [toolReply('buy_thing', { value: 'ad-credit' }), textReply('Blocked: needs your approval.')],
+    tools: [spendTool],
+  });
+
+  const result = await runAgentLoop({ run: h.base, deps: h.deps });
+
+  assert(ran === 0, 'the spend tool never ran');
+  assert(result.status === 'done', 'the loop continues and reports the refusal');
+  assert(h.toolRecords.length === 1 && h.toolRecords[0].ok === false, 'the refusal is logged as a failure');
+  assert(
+    String(h.toolRecords[0].error).includes('approval required'),
+    'the model is told the call needs an approval',
+  );
+});
+
+Deno.test('an unknown tool is logged and handed back to the model, not thrown', async () => {
+  const h = harness({
+    replies: [toolReply('no_such_tool', { value: 'x' }), textReply('That tool does not exist.')],
+  });
+
+  const result = await runAgentLoop({ run: h.base, deps: h.deps });
+
+  assert(result.status === 'done', 'the loop survives an unknown tool');
+  assert(h.toolRecords.length === 1 && h.toolRecords[0].risk === null, 'logged with no risk class');
+  const second = h.modelCalls[1];
+  assert(second.messages[2].content.includes('unknown tool'), 'the error is shown to the model');
+});
