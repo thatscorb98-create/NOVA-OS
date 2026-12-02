@@ -1,0 +1,78 @@
+/**
+ * Phase 1, steps 1 and 2: the single agent loop, with approval gating.
+ *
+ * One run, one goal, one step at a time:
+ *
+ *   load the run -> guard the model call -> call the model -> log the step ->
+ *   run the tool calls -> repeat, until the model answers without a tool call,
+ *   a cap is hit, a gated call pauses the run, or it is stopped somewhere else.
+ *
+ * The system prompt is assembled from `rulesPrompt()`, so the rulebook the
+ * registry enforces in code is also the rulebook the model reads — there is one
+ * text, not two.
+ *
+ * Every step passes `guardModelCall` before the model is called: the run's own
+ * caps (steps, tokens) and the owner's daily cap. A refusal there stops the run
+ * with a stored reason and the loop returns `stopped`. The guard is the cheap
+ * check, not the authority: `ai_reserve` still re-checks under its lock, and a
+ * model adapter that reports `daily_cap` from that ledger stops the run here in
+ * exactly the same way.
+ *
+ * A call the registry puts behind an approval (`external_send`, `spend`, or a
+ * `write` that declares `requiresApproval`) never runs on the model's decision.
+ * The loop stores the exact call, moves the run to `waiting_approval` and
+ * returns with the approval id; the conversation is stored first, as a `note`
+ * step, so the decision has something to resume from. Calling again with
+ * `resume: { approvalId }` loads that conversation and the owner's decision:
+ * `approved` runs the model's call once with the approval attached, `edited`
+ * runs the owner's input, `rejected` runs nothing and tells the model so, and a
+ * `pending` decision re-reports the pause without taking a step. The registry's
+ * own gate stays in place either way, so a call without an approval for that
+ * exact tool cannot execute even if the loop asked.
+ *
+ * What this deliberately does not do yet, so nothing here overstates it:
+ *
+ *   * the planning behaviour and context compaction (steps 4 and 5) — the whole
+ *     conversation is stored for a resume, not summarised;
+ *   * a real model transport and tool-calling adapter (no `NIM_API_KEY` exists
+ *     in this environment, and the adapter belongs with the gateway wiring);
+ *   * the Expo approval cards that decide a pause, and the edge function that
+ *     resumes one (step 6). This file proves the pause and the three decisions
+ *     against its ports; the Supabase adapters land with that wiring;
+ *   * the repeated-action detector, which the roadmap lists as a Phase 1 risk
+ *     mitigation rather than a numbered step.
+ *
+ * The loop owns no SQL and no provider key: everything it touches is a port, so
+ * its tests run offline and the worker can drive the same function later.
+ */
+
+import { DEFAULT_COST_LIMITS, guardModelCall } from '../tools/cost_guard.ts';
+import type { CostLimits, CostStore, RunUsage, StopReason } from '../tools/cost_guard.ts';
+import type { ToolRegistry } from '../tools/registry.ts';
+import { rulesPrompt } from '../tools/rules.ts';
+import type {
+  Approval,
+  ModelToolDefinition,
+  Risk,
+  ToolCallRecord,
+  ToolResult,
+} from '../tools/types.ts';
+
+// ---------------------------------------------------------------------------
+// The prompt
+// ---------------------------------------------------------------------------
+
+const IDENTITY = [
+  'You are Nova, the operating agent for Local Reach Workshop, a small studio that',
+  'sells fixed-scope local marketing deliverables. You work for the owner, one run',
+  'at a time, on exactly the goal you were given.',
+].join(' ');
+
+const WORKING_NOTES = [
+  'HOW TO WORK',
+  '- For a goal with more than three steps, plan first, then take one small verified step at a time.',
+  '- Prefer a tool over a guess. Read a tool error instead of repeating the same call.',
+  '- If a rule blocks you, stop and report it. Never look for a way around a rule.',
+].join('\n');
+
+const OUTPUT_CONTRACT = [
