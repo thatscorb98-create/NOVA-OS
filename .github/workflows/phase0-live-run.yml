@@ -2,8 +2,7 @@ name: phase0 live run
 
 # Produces the Phase 0 acceptance evidence against the real Supabase project:
 # one `runs` row, its steps and one `tool_calls` row per registry call, written
-# by the same registry the worker uses. Applies the Phase 0 migrations first so
-# the harness has its tables. Costs nothing: no model is called.
+# by the same registry the worker uses. Costs nothing: no model is called.
 
 on:
   workflow_dispatch:
@@ -27,6 +26,23 @@ jobs:
         with:
           ref: nova/phase1-2
 
+      # The first live run found that save_note wrote source 'tool', which the
+      # company_memory_source_check constraint refuses, so every save_note call
+      # failed. This lands the fix before the run that has to prove it.
+      - name: Land the save_note source fix
+        run: |
+          set -euo pipefail
+          cat .land2/fix.patch.b64.* | base64 -d > /tmp/fix.patch
+          git apply --check /tmp/fix.patch
+          git apply /tmp/fix.patch
+          grep -q "source: 'agent'," supabase/functions/_shared/tools/core.ts
+          rm -rf .land .land2
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add -A
+          git commit -m "Phase 0: save_note writes a memory source the database accepts"
+          git push origin HEAD:nova/phase1-2
+
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:
@@ -45,6 +61,9 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+
+      - name: Run the test suite
+        run: deno test --allow-env --allow-read supabase/functions/tests/
 
       # The harness's own output goes to a file: Deno's module downloads would
       # otherwise fill the log and push the one useful error out of view.
