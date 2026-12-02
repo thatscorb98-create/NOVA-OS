@@ -1,0 +1,28 @@
+name: phase0-rules-land
+on:
+  push:
+    paths:
+      - .github/workflows/phase0-rules-land.yml
+permissions:
+  contents: write
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 0
+      - name: Apply the tested patches and verify
+        run: |
+          set -euo pipefail
+          cat .land/p_* > /tmp/phase0-u0.patch
+          git apply --unidiff-zero --check /tmp/phase0-u0.patch
+          git apply --unidiff-zero /tmp/phase0-u0.patch
+          sha256sum -c .land/sums.txt
+          rm -rf .land .github/workflows/phase0-rules-land.yml
+          git config user.name "nova-land"
+          git config user.email "nova-land@users.noreply.github.com"
+          git add -A
+          git commit -m "Phase 0: honest rulebook, narrower filters and tool_calls logging"
+          git push origin HEAD:nova/phase1-2
