@@ -1,0 +1,88 @@
+  assert(executed.length === 2, 'both reads ran after the plan existed');
+  assert(
+    h.rows.every((row) => row.content.error !== 'plan_required'),
+    'nothing was refused for planning',
+  );
+});
+
+Deno.test('the plan is shown again every five steps', async () => {
+  const { tool: page } = recordingTool('read_page');
+  const h = harness({
+    tools: [page, writePlanTool()],
+    replies: [
+      callReply(PLAN_TOOL, { plan: 'Read one page.\nWrite the summary.' }, 'call-1'),
+      callReply('read_page', {}, 'call-2'),
+      callReply('read_page', {}, 'call-3'),
+      callReply('read_page', {}, 'call-4'),
+      callReply('read_page', {}, 'call-5'),
+      textReply('Done.'),
+    ],
+  });
+
+  await runAgentLoop({ run: h.run, deps: h.deps });
+
+  const reviews = h.modelCalls.flatMap((call) =>
+    call.messages.filter((message) => message.role === 'user' && message.content.startsWith('PLAN REVIEW'))
+  );
+  assert(reviews.length >= 1, 'the plan is re-read once five steps have passed');
+  assert(reviews[0].content.includes('Read one page.'), 'the re-read carries the plan');
+
+  const firstCall = h.modelCalls[0].messages;
+  assert(
+    firstCall.every((message) => !message.content.startsWith('PLAN REVIEW')),
+    'nothing is re-read before the plan exists',
+  );
+
+  const reviewSteps = h.modelCalls
+    .map((call, index) => ({ index, hit: call.messages.some((m) => m.content.startsWith('PLAN REVIEW')) }))
+    .filter((entry) => entry.hit)
+    .map((entry) => entry.index);
+  assert(reviewSteps.every((index) => index >= 1), 'the review comes after the plan was written');
+  assert(PLAN_REREAD_EVERY === 5, 'the re-read interval is five steps');
+});
+
+Deno.test('replacing the plan is counted and logged as a replacement', async () => {
+  const { tool: page } = recordingTool('read_page');
+  const h = harness({
+    tools: [page, writePlanTool()],
+    replies: [
+      callReply(PLAN_TOOL, { plan: 'Read the page.' }, 'call-1'),
+      callReply(PLAN_TOOL, { plan: 'Read the page.\nAsk the owner about the price.', changed: 'the price was unclear' }, 'call-2'),
+      textReply('Done.'),
+    ],
+  });
+
+  await runAgentLoop({ run: h.run, deps: h.deps });
+
+  const notes = h.rows.filter((row) => row.kind === 'note' && Array.isArray(row.content.plan));
+  assert(notes.length === 2, 'both plans are recorded');
+  assert(notes[1].content.replaced === true, 'the second is marked a replacement');
+  assert(notes[1].content.revisions === 2, 'the revision count moves');
+  assert((notes[1].content.plan as string[]).length === 2, 'the replacement is the new plan');
+});
+
+Deno.test('a model that never writes the plan stops the run as plan_required', async () => {
+  const { tool: page, executed } = recordingTool('read_page');
+  const h = harness({
+    tools: [page, writePlanTool()],
+    replies: [
+      callReply('read_page', {}, 'call-1'),
+      callReply('read_page', {}, 'call-2'),
+      callReply('read_page', {}, 'call-3'),
+      callReply('read_page', {}, 'call-4'),
+      callReply('read_page', {}, 'call-5'),
+    ],
+  });
+
+  const result = await runAgentLoop({ run: h.run, deps: h.deps });
+
+  assert(result.status === 'stopped', 'the run stops instead of running unplanned');
+  assert(result.stopReason === 'plan_required', 'the stop reason says why');
+  assert(executed.length === 1, 'only the read before the threshold ran');
+  assert(
+    h.rows.filter((row) => row.content.error === 'plan_required').length >= PLAN_MAX_NUDGES,
+    'every ignored request is logged',
+  );
+});
+
+Deno.test('a paused run resumes with the plan it stored, not a fresh demand for one', async () => {
