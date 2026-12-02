@@ -46,6 +46,8 @@ jobs:
         with:
           deno-version: v2.x
 
+      # The harness's own output goes to a file: Deno's module downloads would
+      # otherwise fill the log and push the one useful error out of view.
       - name: Record the run
         env:
           PHASE0_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -60,7 +62,15 @@ jobs:
             url="postgresql://postgres.${ref}@db.${ref}.supabase.co:5432/postgres"
           fi
           echo "database host: $(printf '%s' "$url" | sed -E 's#^[^:]+://[^@]*@##')"
-          PHASE0_DB_URL="$url" deno run -A --no-config scripts/phase0-live-run.ts
+          set +e
+          PHASE0_DB_URL="$url" deno run -A --no-config scripts/phase0-live-run.ts > /tmp/run.log 2>&1
+          status=$?
+          set -e
+          tail -n 60 /tmp/run.log
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The run harness exited $status; its output is directly above."
+            exit "$status"
+          fi
 
       - name: Commit the evidence
         run: |
