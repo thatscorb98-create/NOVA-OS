@@ -1,0 +1,78 @@
+    `PLAN REVIEW at step ${step}. This run stored this plan when you wrote it:`,
+    plan.text,
+    'Compare it with what you have actually found since. If reality has changed, replace it with write_plan and say what changed. If not, take the next unfinished step.',
+    'Keep each step small and verifiable; do not chain several unchecked actions.',
+  ].join('\n');
+}
+
+/** The tool result a call gets when the run needed a plan and had none. */
+export function planRequiredError(): string {
+  return `this run has taken ${PLAN_AFTER_STEPS} steps without a plan. Call ${PLAN_TOOL} with a short plan (at most ${MAX_PLAN_LINES} lines) before any other tool; nothing else was run this turn.`;
+}
+
+/** The line the output contract adds about planning, once a plan tool exists. */
+export function planningGuidance(): string {
+  return `Write your plan with ${PLAN_TOOL} before the fourth step: this run stops and asks for one at that point. Re-read it when the run asks; replace it when reality changed.`;
+}
+
+// ---------------------------------------------------------------------------
+// The scratchpad tool
+// ---------------------------------------------------------------------------
+
+/**
+ * The planning tool. It is a real registry tool — validated, risk-classed and
+ * logged like every other call — and it keeps nothing of its own: the plan it
+ * accepts comes back as its output, which is what the loop stores and re-reads.
+ */
+export function writePlanTool(): Tool {
+  return {
+    name: PLAN_TOOL,
+    description:
+      'Write or replace the short plan for this run: the remaining steps, one per line, each small enough to verify. The plan is re-read to you every five steps.',
+    risk: 'write',
+    idempotent: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        plan: {
+          type: 'string',
+          minLength: 3,
+          maxLength: MAX_PLAN_CHARS,
+          description: 'The plan, one step per line.',
+        },
+        changed: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 300,
+          description: 'What changed since the last plan, when replacing one.',
+        },
+      },
+      required: ['plan'],
+      additionalProperties: false,
+    },
+    run: async (input) => {
+      const text = String(input.plan).trim();
+      const lines = planLines(text);
+
+      if (lines.length === 0) {
+        return { ok: false, output: null, error: 'a plan needs at least one step' };
+      }
+
+      if (lines.length > MAX_PLAN_LINES) {
+        return {
+          ok: false,
+          output: null,
+          error: `a plan has at most ${MAX_PLAN_LINES} steps; keep the first ones concrete and add the rest when you get there`,
+        };
+      }
+
+      const changed = typeof input.changed === 'string' ? input.changed.trim() : null;
+      return { ok: true, output: { plan: lines.join('\n'), steps: lines.length, changed } };
+    },
+  };
+}
+
+/** True when this call is the scratchpad write. */
+export function isPlanCall(call: Pick<AgentToolCall, 'name'>): boolean {
+  return call.name === PLAN_TOOL;
+}

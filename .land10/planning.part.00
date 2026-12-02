@@ -1,0 +1,97 @@
+/**
+ * Phase 1, step 4: planning behaviour.
+ *
+ * The roadmap's three rules, as code:
+ *
+ *   1. a goal that takes more than three steps must have a plan, written with
+ *      the scratchpad tool (`write_plan`) before the run goes further;
+ *   2. the plan is re-read every five steps, and replaced when reality has
+ *      changed since it was written;
+ *   3. steps stay small and verifiable, which is what the plan is for.
+ *
+ * The scratchpad lives in the run itself: `write_plan` validates and returns
+ * the plan, the loop records it as a `note` step and keeps it in memory, and a
+ * resumed run recovers it from the stored conversation. There is no second
+ * database and no provider call here — this module is pure, except for reading
+ * messages the loop already has.
+ */
+
+import type { AgentMessage, AgentToolCall } from './loop.ts';
+import type { Tool } from '../tools/types.ts';
+
+/** The scratchpad tool's name. The loop checks for exactly this tool. */
+export const PLAN_TOOL = 'write_plan';
+
+/** A goal longer than this many steps must have a written plan. */
+export const PLAN_AFTER_STEPS = 3;
+
+/** The plan is re-read this often, once it exists. */
+export const PLAN_REREAD_EVERY = 5;
+
+/** How many times the loop asks for a missing plan before it stops the run. */
+export const PLAN_MAX_NUDGES = 2;
+
+export const MAX_PLAN_CHARS = 1200;
+export const MAX_PLAN_LINES = 12;
+
+/** A plan the loop is holding for the current run. */
+export interface RunPlan {
+  text: string;
+  lines: string[];
+  /** The step count when it was written or last replaced. */
+  writtenAtStep: number;
+  /** The step count when it was last re-read and shown to the model. */
+  readAtStep: number;
+  /** 1 for the first plan, 2 after a replacement, and so on. */
+  revisions: number;
+}
+
+/** The plan's lines, without blank lines. */
+export function planLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/** The plan text inside a successful `write_plan` result, or null. */
+export function planFromToolOutput(output: unknown): string | null {
+  if (!output || typeof output !== 'object') return null;
+  const plan = (output as { plan?: unknown }).plan;
+  if (typeof plan !== 'string') return null;
+  const trimmed = plan.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Recovers the last plan a paused run wrote, from the conversation it stored.
+ *
+ * The tool result is the record: `write_plan` returns the plan it accepted, and
+ * the loop saves the whole conversation before it pauses. The timestamps are not
+ * recoverable that way, so a resumed run treats the plan as written at the step
+ * it resumed on — conservative, and never a plan it did not have.
+ */
+export function recoverPlan(messages: readonly Pick<AgentMessage, 'role' | 'content'>[]): string | null {
+  let found: string | null = null;
+
+  for (const message of messages) {
+    if (message.role !== 'tool') continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(message.content);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const result = parsed as { ok?: unknown; output?: unknown };
+    if (result.ok !== true) continue;
+    const plan = planFromToolOutput(result.output);
+    if (plan) found = plan;
+  }
+
+  return found;
+}
+
+/** The message the loop injects when a plan is due for its five-step re-read. */
+export function planReviewMessage(plan: RunPlan, step: number): string {
+  return [
