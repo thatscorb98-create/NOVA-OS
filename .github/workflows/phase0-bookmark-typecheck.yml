@@ -1,0 +1,32 @@
+name: phase0 bookmark typecheck retry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+      - name: Apply the bookmark patch
+        run: |
+          set -euo pipefail
+          cat .land6/bm3.b64.* | base64 -d > /tmp/bm3.patch
+          git apply --check /tmp/bm3.patch
+          git apply /tmp/bm3.patch
+          grep -q "`npm run typecheck` now exits 0" docs/super-agent-bookmark.md
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land6 .github/workflows/phase0-bookmark-typecheck.yml
+          git config user.name "Codebuff"
+          git config user.email "noreply@codebuff.com"
+          git add -A
+          git commit -m "Phase 0: bookmark records that the app typechecks"
+          git push origin HEAD:nova/phase1-2
