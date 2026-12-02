@@ -1,0 +1,67 @@
+name: phase1-plan-land
+
+# One-shot landing for phase 1 step 4 (planning behaviour). It assembles the
+# payload parts already on the branch, verifies every file by sha256, and only
+# then commits. It removes itself and the payload in the same commit.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: phase1-plan-land
+  cancel-in-progress: false
+
+jobs:
+  land:
+    if: github.repository == 'thatscorb98-create/NOVA-OS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova/phase1-2
+          fetch-depth: 1
+
+      - name: Assemble and verify
+        run: |
+          set -euo pipefail
+          base=.land10
+          plan=supabase/functions/_shared/agent/planning.ts
+          gate=supabase/functions/tests/planning_test.ts
+          cat "$base"/planning.part.00 "$base"/planning.part.01 > "$plan"
+          cat "$base"/ptest.part.00 "$base"/ptest.part.01 "$base"/ptest.part.02 "$base"/ptest.part.03 "$base"/ptest.part.04 > "$gate"
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          echo "plan     $(sha "$plan")"
+          echo "gate     $(sha "$gate")"
+          echo "loop     $(sha "$base/loop.patch")"
+          echo "prompt   $(sha "$base/prompt.patch")"
+          echo "wiring   $(sha "$base/wiring.patch")"
+          echo "bookmark $(sha "$base/bookmark.patch")"
+          test "$(sha "$plan")" = 0ca834ed18467f3e8e7cf6925dd342845afdf3670be269b64a491ff7dd6fa718
+          test "$(sha "$gate")" = 1882be88c1a49e4f082b1795855cca1905bbc1deb49bab7f0ca9f85ba73ae871
+          test "$(sha "$base/loop.patch")" = 134ea1f7bc91e2ec64558011c3e2c8304ee122c62ccb631c0d47310450a4b2b4
+          test "$(sha "$base/prompt.patch")" = 01ee6c6e77dc678cdbbc50d99c0e7ab220dd9716a923b127cd559fad1e7525f2
+          test "$(sha "$base/wiring.patch")" = ce14a9eee9c51f85a6c5e861b346d93e24efbda89e71ecc2c8dd8a97211e6e75
+          test "$(sha "$base/bookmark.patch")" = e7b5765cc757e87ac676b9a50fc94ac4bbb1b1b5c9f8793dffd556154b36fea8
+          git apply "$base/loop.patch"
+          git apply "$base/prompt.patch"
+          git apply "$base/wiring.patch"
+          git apply "$base/bookmark.patch"
+          grep -q 'plan_required' supabase/functions/_shared/agent/loop.ts
+          grep -q "from './planning.ts'" supabase/functions/_shared/agent/loop.ts
+          grep -q 'writePlanTool' supabase/functions/_shared/tools/wiring.ts
+          grep -q 'in progress — step 4 of 7 (planning behaviour)' docs/super-agent-bookmark.md
+          grep -q 'Phase 1 step 4 done: planning behaviour.' docs/super-agent-bookmark.md
+          git status --short
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf .land10 .github/workflows/phase1-plan-land.yml
+          git config user.name 'nova-autopilot'
+          git config user.email 'noreply@thatscorb98-create.github.io'
+          git add -A
+          git commit -m 'Phase 1 step 4: planning behaviour, with tests'
+          git push origin HEAD:nova/phase1-2
