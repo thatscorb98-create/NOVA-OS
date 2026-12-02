@@ -1,11 +1,12 @@
 # Super-agent roadmap bookmark
 
 **Cursor: Phase 0 of 6 — Foundation. Status: in progress — all five steps
-done, criterion (a) closed in code and the live-run harness written; 2 of the 4
-acceptance criteria are still open (see the last log entry). Next action: run
-`scripts/phase0-live-run.ts` through Actions so the run exists in Supabase, read
-the evidence back, then build/run the Expo app against this branch — then start
-phase 1 step 1.**
+done; criteria 1, 2 and 3 are met, 1 of the 4 is still open (criterion 4, the
+Expo app built and run against this branch). A real run now exists in Supabase:
+`3003338a-87ca-4566-8f97-f91a2f644a8a`, read back to
+`docs/phase0-run-evidence.json` (5 `tool_calls`, 6 `steps`, status `done`,
+cost 0). Next action: build and run the Expo app against this branch, then
+start phase 1 step 1.**
 
 This file is the resume point for `docs/NOVA_OS_Super_Agent_Roadmap.md`. It exists so a
 compacted session, a fresh checkout or a new agent never has to guess where the work
@@ -29,7 +30,7 @@ stopped.
 
 | # | Phase | Status | Evidence |
 | --- | --- | --- | --- |
-| 0 | Foundation | in progress — all five steps done, criterion (a) closed in code; 2 of 4 acceptance criteria open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql` |
+| 0 | Foundation | in progress — all five steps done; criteria 1–3 met, criterion 4 (Expo app built and run) open | tag `v0.16.0-multiagent` (at `acf8ae1`); [`tool-inventory.md`](tool-inventory.md); [`../rules.md`](../rules.md); `supabase/functions/_shared/tools/` (`handler-tools.ts` wraps all 25 job kinds, `agentToolRegistry()` registers 28 tools, registry writes `tool_calls` through `logging.ts`); `supabase/migrations/20261201090000_phase0_run_log.sql`; `supabase/migrations/20261201093000_phase0_cost_guard.sql`; `supabase/migrations/20261201120000_phase0_daily_cap_in_ai_reserve.sql`; live run `3003338a-87ca-4566-8f97-f91a2f644a8a` read back to [`phase0-run-evidence.json`](phase0-run-evidence.json) |
 | 1 | The Single Agent Loop | not started | — |
 | 2 | Its Own Computer and Browser | not started | — |
 | 3 | The Deliverable Factory | not started | — |
@@ -167,3 +168,32 @@ Status values: `not started`, `in progress — step N of M`, `blocked — <reaso
   moves no money. Next action: land it, apply the three Phase 0 migrations with
   `supabase db push` and run the harness through Actions, then read the evidence
   back.
+- 2026-12-02 — the live run found a real bug and it is fixed. `save_note` wrote
+  `source: 'tool'` to `company_memory`, but the phase 1 table allows only
+  `owner, agent, nova, mission, conversation, local_sync, system`, so Postgres
+  refused every note with `company_memory_source_check`. The tool now writes
+  `agent` (the registry acts for the agent), and the save_note test no longer
+  asserts the old value: it asserts the row's source is inside that exact list
+  and that it is `agent`. Suite: 174 passed, 0 failed. This is the class of
+  defect the live run exists to catch — the offline tests had locked in the
+  invalid value.
+- 2026-12-02 — Phase 0 criterion 2 met: one real run against the live Supabase
+  project. `runs` row `3003338a-87ca-4566-8f97-f91a2f644a8a` (owner
+  `66d2900b-…`, status `done`, cost `0.0000`) holds 6 `steps` and 5 `tool_calls`
+  written through the real registry and `toolCallLogger`: `fetch_page` ok,
+  `save_note` ok, and `relay_create_payment_intent`, `relay_record_payment` and
+  `send_email` refused with `approval required: "<tool>" (<risk>) needs an
+  approved call for this exact tool.` The readback is committed as
+  `docs/phase0-run-evidence.json`; the harness exits non-zero unless every row
+  and every refusal above is what it read back. No model was called, no money
+  moved, and no trust flag was touched (`payments_live`, `stripe_live_mode`,
+  `auto_send_outreach` are untouched — the owner row still has
+  `auto_send_outreach = true`, which this work did not change).
+  Transport limitation, recorded so nobody mistakes it for a property of the
+  app: the harness connects to the pooler over the Supabase CLI's session-pooler
+  URL, whose certificate chains to Supabase's own CA, which Deno's bundled roots
+  do not carry, so the driver prints `TLS connection failed … Defaulting to
+  non-encrypted connection` and sends over plaintext. Edge functions reach
+  Postgres through Supabase's own SSL configuration, so this is a harness-only
+  caveat; anything longer-lived should pin `prod-ca-2021.crt`. Remaining Phase 0
+  item: criterion 4, the Expo app built and run against this branch.
